@@ -2203,6 +2203,45 @@ async function claimQuestion() {
   return null;
 }
 
+/* Is there still a question nobody has been given? Asked before a person's slot
+   is taken, so an empty pool never costs somebody their go. */
+async function anyQuestionFree() {
+  if (!liveReady()) return QUESTIONS.length > 0;
+  const used = await fetchUsedQuestions();
+  if (!used) return true;
+  USED_QUESTIONS = used;
+  return QUESTIONS.some((q) => !used[q.id]);
+}
+
+/* One go per person, checked on the shop's own data and not only in this browser.
+   Each go takes a slot document in the same one-shot marker collection (get and
+   create only, update refused), named player-<hash of the phone>-1, -2 ... up to
+   the chances the shop set. The id is a hash, so the phone number itself is never
+   written there, and a slot can never be taken twice because create is one-shot. */
+async function claimPlayerSlot(phone) {
+  if (!liveReady()) return { ok: true, checked: false };
+  const chances = Math.max(1, Number(GAME_CFG.chances) || 1);
+  const key = 'player-' + questionKey(String(phone).replace(/\D/g, '').slice(-10));
+  const base = LIVE.shopPath + encodeURIComponent(LIVE.shop) + '/usedQuestions';
+  for (let i = 1; i <= chances; i++) {
+    const id = key + '-' + i;
+    try {
+      const seen = await fetch(fsUrl(base + '/' + encodeURIComponent(id)));
+      if (seen.ok) continue;
+      if (seen.status !== 404) return { ok: true, checked: false };
+      const stamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const made = await fetch(fsUrl(base, 'documentId=' + encodeURIComponent(id)), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: fsFields({ go: i, at: { timestampValue: stamp } }) })
+      });
+      if (made.ok || made.status === 409) return { ok: true, checked: true };
+      return { ok: true, checked: false };
+    } catch (e) { return { ok: true, checked: false }; }
+  }
+  return { ok: false, checked: true };
+}
+
 /* A question picture, full screen, so a tall phone screenshot is readable. */
 function openImageZoom(src) {
   if (!src) return;
@@ -2240,10 +2279,14 @@ function beginGame() {
 async function beginPlay(name, phone) {
   const btn = $('#beginGame');
   if (btn) { btn.disabled = true; btn.textContent = 'Getting your question...'; }
+  const reset = () => { if (btn) { btn.disabled = false; btn.textContent = 'Start'; } };
+  if (!QUESTIONS.length) { reset(); toast('The game is not open right now'); return; }
+  if (!(await anyQuestionFree())) { reset(); noQuestionsLeft(); return; }
+  const slot = await claimPlayerSlot(phone);
+  if (slot.checked && !slot.ok) { reset(); alreadyPlayed(); return; }
   const q = await claimQuestion();
   if (!q) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Start'; }
-    if (!QUESTIONS.length) { toast('The game is not open right now'); return; }
+    reset();
     noQuestionsLeft();
     return;
   }
