@@ -1810,7 +1810,9 @@ async function placeOrder() {
     if (hint) hint.hidden = false;
     bad = true;
   } else { $('#fPhone').classList.remove('err'); }
-  if (bad) { toast('Add your name and a 10 digit phone number'); return; }
+  /* the phone field shows its own message under it, so the toast is only for a
+     missing name */
+  if (bad) { if (name.length < 2) toast('Add your name'); return; }
 
   const orders = read(ORDERS_KEY, []);
   const order = {
