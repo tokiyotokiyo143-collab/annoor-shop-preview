@@ -1,3 +1,3 @@
-AN-NOOR Mobile Service Point - shop catalogue (preview)
+Shop site preview. Not indexed, not linked from anywhere.
 
-Static catalogue page for the shop. Preview build with sample stock while the site is being designed.
+Rebuild trigger: 1
