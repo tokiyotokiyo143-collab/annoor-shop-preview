@@ -2345,66 +2345,69 @@ function alreadyPlayed() {
     <div class="grab"></div>
     <div class="order-ok">
       <div class="tick"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></div>
-      <h3>You have already played</h3>
-      <p>This game gives ${GAME_CFG.chances === 1 ? 'one go' : GAME_CFG.chances + ' goes'} per visitor. Come back when the shop adds a new game.</p>
+      <h3>You have already played today</h3>
+      <p>Come back tomorrow for the next question. The shop allows ${GAME_CFG.chances === 1 ? 'one go' : GAME_CFG.chances + ' goes'} a day.</p>
     </div>
     <div class="row"><button class="btn-primary" type="button" data-close style="width:100%">Done</button></div>`);
 }
 
-/* ---------- one question per play, never asked twice ----------
-   The used marker is a document per question id under usedQuestions, holding the
-   id and a timestamp and nothing else. Two players at once cannot take the same
-   one: the create fails with 409 for the slower player and they get another. */
+/* ---------- one question per play, and the shop's day decides when it resets ----------
+   Two kinds of one-shot document live in usedQuestions, and both carry the shop's
+   calendar date in the id, so nothing from yesterday blocks today:
+     <questionId>-YYYY-MM-DD          the question went out today
+     player-<hash>-YYYY-MM-DD-<n>     that person's nth go today, up to chances
+   Only exact-id reads and one-shot creates are used: no collection query, so the
+   cost per visit does not grow as markers pile up. Two players at once cannot take
+   the same question, because the create fails with 409 for the slower one. */
 let USED_QUESTIONS = null;
+let USED_DAY = '';
 
-/* The used markers are read with a query, not the plain list endpoint: the list
-   endpoint answers 403 on this project even though the rule allows it, and the
-   query is the same call the Firestore SDK makes for a collection read. */
+/* The shop's own calendar day (Asia/Kolkata). A static page has no server clock, so
+   this comes from the visitor's phone: someone who changes their phone date can
+   play again, which is the honest limit of a free page with no server. */
+function shopDay(now) {
+  const d = now ? new Date(now) : new Date();
+  const shifted = new Date(d.getTime() + (d.getTimezoneOffset() + 330) * 60000);
+  const p = (n) => (n < 10 ? '0' : '') + n;
+  return shifted.getFullYear() + '-' + p(shifted.getMonth() + 1) + '-' + p(shifted.getDate());
+}
+
+const questionMarkerId = (q, day) => String(q.id || questionKey(q.text || '')) + '-' + day;
+const usedBase = () => LIVE.shopPath + encodeURIComponent(LIVE.shop) + '/usedQuestions';
+
+/* Which questions have already gone out today, read one exact id at a time. */
 async function fetchUsedQuestions() {
-  try {
-    const url = 'https://firestore.googleapis.com/v1/projects/' + LIVE.projectId +
-      '/databases/' + encodeURIComponent(LIVE.databaseId) + '/documents/' +
-      LIVE.shopPath + encodeURIComponent(LIVE.shop) + ':runQuery' +
-      '?key=' + encodeURIComponent(LIVE.apiKey);
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'usedQuestions' }], limit: 300 } })
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const ids = {};
-    (Array.isArray(data) ? data : []).forEach((row) => {
-      const d = row && row.document;
-      const id = d ? String(d.name || '').split('/').pop() : '';
-      if (id) ids[id] = true;
-    });
-    return ids;
-  } catch (e) { return null; }
+  const day = shopDay();
+  const out = {};
+  await Promise.all(QUESTIONS.map(async (q) => {
+    try {
+      const res = await fetch(fsUrl(usedBase() + '/' + encodeURIComponent(questionMarkerId(q, day))));
+      if (res.ok) out[q.id] = true;
+    } catch (e) {}
+  }));
+  return out;
 }
 
 async function claimQuestion() {
   if (!QUESTIONS.length) return null;
   if (!liveReady()) return QUESTIONS[Math.floor(Math.random() * QUESTIONS.length)];
-  let used = USED_QUESTIONS;
+  const day = shopDay();
+  let used = USED_DAY === day ? USED_QUESTIONS : null;
   for (let attempt = 0; attempt < 5; attempt++) {
     if (!used) {
       used = await fetchUsedQuestions();
-      /* the marker path is not readable right now: keep the game playable rather
-         than shut it, and say so in the report rather than silently repeating */
-      if (!used) return QUESTIONS[Math.floor(Math.random() * QUESTIONS.length)];
       USED_QUESTIONS = used;
+      USED_DAY = day;
     }
     const free = QUESTIONS.filter((q) => !used[q.id]);
     if (!free.length) return null;
     const pick = free[Math.floor(Math.random() * free.length)];
     const stamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
     try {
-      const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + '/usedQuestions',
-        'documentId=' + encodeURIComponent(pick.id)), {
+      const res = await fetch(fsUrl(usedBase(), 'documentId=' + encodeURIComponent(questionMarkerId(pick, day))), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fields: fsFields({ questionId: pick.id, at: { timestampValue: stamp } }) })
+        body: JSON.stringify({ fields: fsFields({ questionId: pick.id, day: day, at: { timestampValue: stamp } }) })
       });
       if (res.ok) { used[pick.id] = true; return pick; }
       if (res.status === 409) { used[pick.id] = true; continue; }
@@ -2414,26 +2417,29 @@ async function claimQuestion() {
   return null;
 }
 
-/* Is there still a question nobody has been given? Asked before a person's slot
-   is taken, so an empty pool never costs somebody their go. */
+/* Is there still a question nobody has been given today? Asked before a person's
+   slot is taken, so an empty pool never costs somebody their go. */
 async function anyQuestionFree() {
   if (!liveReady()) return QUESTIONS.length > 0;
-  const used = await fetchUsedQuestions();
-  if (!used) return true;
-  USED_QUESTIONS = used;
-  return QUESTIONS.some((q) => !used[q.id]);
+  const day = shopDay();
+  if (USED_DAY !== day || !USED_QUESTIONS) {
+    USED_QUESTIONS = await fetchUsedQuestions();
+    USED_DAY = day;
+  }
+  return QUESTIONS.some((q) => !USED_QUESTIONS[q.id]);
 }
 
-/* One go per person, checked on the shop's own data and not only in this browser.
-   Each go takes a slot document in the same one-shot marker collection (get and
-   create only, update refused), named player-<hash of the phone>-1, -2 ... up to
-   the chances the shop set. The id is a hash, so the phone number itself is never
-   written there, and a slot can never be taken twice because create is one-shot. */
+/* The shop's chances setting is the allowance per person per day, checked on the
+   shop's own data and not only in this browser. Each go takes a slot document
+   (get and create only, update refused) named player-<hash>-<day>-1, -2 ... up to
+   chances. The id is a hash, so the phone number itself is never written, and a
+   slot can never be taken twice because create is one-shot. */
 async function claimPlayerSlot(phone) {
   if (!liveReady()) return { ok: true, checked: false };
   const chances = Math.max(1, Number(GAME_CFG.chances) || 1);
-  const key = 'player-' + questionKey(String(phone).replace(/\D/g, '').slice(-10));
-  const base = LIVE.shopPath + encodeURIComponent(LIVE.shop) + '/usedQuestions';
+  const day = shopDay();
+  const key = 'player-' + questionKey(String(phone).replace(/\D/g, '').slice(-10)) + '-' + day;
+  const base = usedBase();
   for (let i = 1; i <= chances; i++) {
     const id = key + '-' + i;
     try {
@@ -2444,7 +2450,7 @@ async function claimPlayerSlot(phone) {
       const made = await fetch(fsUrl(base, 'documentId=' + encodeURIComponent(id)), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fields: fsFields({ go: i, at: { timestampValue: stamp } }) })
+        body: JSON.stringify({ fields: fsFields({ go: i, day: day, at: { timestampValue: stamp } }) })
       });
       if (made.ok || made.status === 409) return { ok: true, checked: true };
       return { ok: true, checked: false };
@@ -2652,11 +2658,17 @@ const BUBBLE_KEY = 'annoor.bubble.seen.v1';
 const BUBBLE_POS = 'annoor.bubble.pos.v1';
 let bubbleDrag = null;
 
+/* Kept with the day it belongs to, so the counter starts again tomorrow. */
 function playsUsed() {
-  try { return Number(localStorage.getItem(PLAYS_USED) || 0) || 0; } catch (e) { return 0; }
+  try {
+    const o = JSON.parse(localStorage.getItem(PLAYS_USED) || '{}');
+    if (!o || o.day !== shopDay()) return 0;
+    return Number(o.n) || 0;
+  } catch (e) { return 0; }
 }
 function addPlay() {
-  try { localStorage.setItem(PLAYS_USED, String(playsUsed() + 1)); } catch (e) {}
+  const n = playsUsed() + 1;
+  try { localStorage.setItem(PLAYS_USED, JSON.stringify({ day: shopDay(), n: n })); } catch (e) {}
 }
 /* What this does and does not stop: it is a per-browser counter. Clearing site
    data, a private window, another browser or another device starts it again. */
