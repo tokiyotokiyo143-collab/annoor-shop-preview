@@ -1722,7 +1722,8 @@ function openCheckout() {
       </div>
       <div class="field" id="fPhone">
         <label for="cPhone">Phone number</label>
-        <input id="cPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit mobile number" maxlength="14">
+        <input id="cPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit mobile number" maxlength="16">
+        <div class="hint" id="cPhoneHint" hidden>Phone number must be exactly 10 digits.</div>
       </div>
 
       <div class="field">
@@ -1754,6 +1755,26 @@ function openCheckout() {
     </div>`;
   sheet.hidden = false;
   document.body.style.overflow = 'hidden';
+  const phoneEl = $('#cPhone');
+  if (phoneEl) phoneEl.addEventListener('input', onPhoneInput);
+}
+
+/* The phone field takes exactly ten digits. Typing past ten does nothing, and a
+   pasted number that carries a country code or a leading zero is cut down to its
+   ten digits instead of being refused. */
+function onPhoneInput(e) {
+  const el = e.target;
+  let digits = String(el.value || '').replace(/\D/g, '');
+  if (digits.length > 10) {
+    const pasted = e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop';
+    if (pasted && digits.length === 12 && digits.indexOf('91') === 0) digits = digits.slice(2);
+    else if (pasted && digits.length === 11 && digits.charAt(0) === '0') digits = digits.slice(1);
+    else digits = digits.slice(0, 10);
+  }
+  if (el.value !== digits) el.value = digits;
+  const field = $('#fPhone'), hint = $('#cPhoneHint');
+  if (field) field.classList.toggle('err', digits.length > 0 && digits.length !== 10);
+  if (hint) hint.hidden = digits.length === 0 || digits.length === 10;
 }
 
 function setPayment(method) {
@@ -1778,12 +1799,17 @@ function validPhone(v) {
 
 async function placeOrder() {
   const name = (($('#cName') || {}).value || '').trim();
-  const phone = ($('#cPhone') || {}).value || '';
+  const phone = String(($('#cPhone') || {}).value || '').replace(/\D/g, '');
   const address = (($('#cAddress') || {}).value || '').trim();
   const note = (($('#cNote') || {}).value || '').trim();
   let bad = false;
   if (name.length < 2) { $('#fName').classList.add('err'); bad = true; } else { $('#fName').classList.remove('err'); }
-  if (!validPhone(phone)) { $('#fPhone').classList.add('err'); bad = true; } else { $('#fPhone').classList.remove('err'); }
+  if (phone.length !== 10) {
+    $('#fPhone').classList.add('err');
+    const hint = $('#cPhoneHint');
+    if (hint) hint.hidden = false;
+    bad = true;
+  } else { $('#fPhone').classList.remove('err'); }
   if (bad) { toast('Add your name and a 10 digit phone number'); return; }
 
   const orders = read(ORDERS_KEY, []);
@@ -2646,4 +2672,4 @@ loadLiveCatalogue().then((status) => {
 
 </script>
 </body>
-</html>
+   </html>
