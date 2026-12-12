@@ -2390,7 +2390,8 @@ async function savePlay(rec) {
       won: !!rec.won,
       correct: rec.correct,
       total: rec.total,
-      points: rec.points
+      points: rec.points,
+      questionId: rec.questionId || ''
     }) },
     updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }]
   }] };
@@ -2417,7 +2418,8 @@ function endGame() {
   const result = { score: game.score, right: right };
   const game_len = game.round.length;
   savePlay({ name: game.name, phone: game.phone, won: right === game_len,
-             correct: right, total: game_len, points: game.score });
+             correct: right, total: game_len, points: game.score,
+             questionId: (game.round[0] || {}).id || '' });
   game = null;
   openGameSheet(`
     <div class="grab"></div>
