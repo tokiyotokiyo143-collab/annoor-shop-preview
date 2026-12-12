@@ -743,6 +743,8 @@ const fsUrl = (path, query) => 'https://firestore.googleapis.com/v1/projects/' +
    fills in whatever it does not carry, so an absent or unreadable document
    changes nothing at all. */
 const SETTINGS_SUFFIX = '/siteSettings/current';
+/* categories the shop hid in its website settings; their stock is left out everywhere */
+let HIDDEN_CATS = {};
 
 async function loadSiteSettings() {
   if (!liveReady()) return null;
@@ -756,6 +758,62 @@ async function loadSiteSettings() {
 
 const settingsArr = (s, k) => (s && Array.isArray(s[k]) ? s[k] : null);
 
+/* A category's fixed identity. The app writes it as `key`; the other names are
+   accepted so an older document still resolves. */
+const CAT_KEY_FIELDS = ['key', 'categoryKey', 'catKey'];
+function catKeyOf(o) {
+  if (!o || typeof o !== 'object') return '';
+  for (let i = 0; i < CAT_KEY_FIELDS.length; i++) {
+    const v = o[CAT_KEY_FIELDS[i]];
+    if (v !== undefined && v !== null && String(v).length) return String(v);
+  }
+  return '';
+}
+
+/* Overrides rename a category and can replace its photo. They are matched on the
+   category's key first, so renaming a category renames the tile that already
+   exists instead of drawing a second one. An override without a key, or one whose
+   key matches nothing, is only ever applied to a category with the same label;
+   it never invents a tile. */
+function applyCategoryOverrides(cats, overrides) {
+  const byKey = {};
+  const byName = {};
+  overrides.forEach((o) => {
+    if (!o || typeof o !== 'object') return;
+    const k = catKeyOf(o);
+    if (k) byKey[k] = o;
+    if (o.name) byName[String(o.name).trim().toLowerCase()] = o;
+  });
+  const keyUsed = {};
+  const out = cats.map((c) => {
+    const k = catKeyOf(c);
+    let o = k && byKey[k] ? byKey[k] : null;
+    if (o) keyUsed[k] = true;
+    if (!o) {
+      const n = String(c.name || '').trim().toLowerCase();
+      if (n && byName[n]) o = byName[n];
+    }
+    if (!o) return c;
+    /* the label the card used before the rename still has to find its stock */
+    const match = Array.isArray(c.match) ? c.match.slice() : [];
+    if (c.name && match.indexOf(c.name) === -1) match.push(c.name);
+    return Object.assign({}, c, {
+      name: o.name || c.name,
+      photo: o.photo || o.photoThumb || c.photo,
+      photoThumb: o.photoThumb || c.photoThumb,
+      match: match
+    });
+  });
+  overrides.forEach((o) => {
+    if (!o || typeof o !== 'object' || !o.name) return;
+    if (catKeyOf(o)) return; /* a keyed override that matched nothing is left out */
+    const n = String(o.name).trim().toLowerCase();
+    if (out.some((c) => String(c.name || '').trim().toLowerCase() === n)) return;
+    out.push({ name: o.name, photo: o.photo || '', photoThumb: o.photoThumb || '', match: [o.name] });
+  });
+  return out;
+}
+
 /* Fold the settings document into the card before anything is read off it. Each
    field stands on its own: what the document does not carry keeps the card. */
 function mergeSettings(card, s) {
@@ -768,57 +826,39 @@ function mergeSettings(card, s) {
   else if (typeof s.codDefault === 'boolean') out.codDefault = s.codDefault;
 
   const hideIds = settingsArr(s, 'hiddenItemIds');
-  const hideSoldOut = String(s.stockMode || '').toLowerCase() === 'hide';
+  const hiddenCats = settingsArr(s, 'hiddenCategories');
+  const off = {};
+  if (hiddenCats) hiddenCats.forEach((n) => { off[String(n).trim().toLowerCase()] = true; });
+  /* a hidden category hides its stock everywhere: search, group views and the
+     home tiles, not only the tile */
+  HIDDEN_CATS = off;
+
   const index = readIndex(card);
-  if (index && (hideIds || hideSoldOut)) {
+  if (index && (hideIds || hiddenCats)) {
     const gone = {};
     (hideIds || []).forEach((id) => { gone[String(id)] = true; });
     out.items = index.filter((e) => {
       if (!e || typeof e !== 'object') return false;
       if (gone[String(entryId(e))]) return false;
-      if (hideSoldOut && Number(e.pieces != null ? e.pieces : e.stock) === 0) return false;
+      if (hiddenCats && off[String(e.category || '').trim().toLowerCase()]) return false;
       return true;
     });
   }
 
-  const hiddenCats = settingsArr(s, 'hiddenCategories');
   const overrides = settingsArr(s, 'categoryOverrides');
   const order = settingsArr(s, 'categoryOrder');
   if (hiddenCats || overrides || order) {
     let cats = Array.isArray(card.categories)
       ? card.categories.filter((c) => c && typeof c === 'object').map((c) => Object.assign({}, c))
       : [];
-    if (overrides) {
-      const byName = {};
-      overrides.forEach((o) => { if (o && o.name) byName[String(o.name).toLowerCase()] = o; });
-      cats = cats.map((c) => {
-        const o = byName[String(c.name || '').toLowerCase()];
-        if (!o) return c;
-        return Object.assign({}, c, {
-          name: o.name || c.name,
-          photo: o.photo || c.photo,
-          photoThumb: o.photoThumb || c.photoThumb
-        });
-      });
-      /* an override for a category the card does not list still becomes a tile */
-      overrides.forEach((o) => {
-        if (!o || !o.name) return;
-        const k = String(o.name).toLowerCase();
-        if (cats.some((c) => String(c.name || '').toLowerCase() === k)) return;
-        cats.push({ name: o.name, photo: o.photo || '', photoThumb: o.photoThumb || '' });
-      });
-    }
-    if (hiddenCats) {
-      const off = {};
-      hiddenCats.forEach((n) => { off[String(n).toLowerCase()] = true; });
-      cats = cats.filter((c) => !off[String(c.name || '').toLowerCase()]);
-    }
+    if (overrides) cats = applyCategoryOverrides(cats, overrides);
+    if (hiddenCats) cats = cats.filter((c) => !off[String(c.name || '').trim().toLowerCase()]);
     if (order && order.length) {
       const rank = {};
-      order.forEach((n, i) => { rank[String(n).toLowerCase()] = i; });
+      order.forEach((n, i) => { rank[String(n).trim().toLowerCase()] = i; });
       cats.sort((a, b) => {
-        const ra = rank[String(a.name || '').toLowerCase()];
-        const rb = rank[String(b.name || '').toLowerCase()];
+        const ra = rank[String(a.name || '').trim().toLowerCase()];
+        const rb = rank[String(b.name || '').trim().toLowerCase()];
         return (ra === undefined ? 9999 : ra) - (rb === undefined ? 9999 : rb);
       });
     }
@@ -1333,7 +1373,8 @@ const itemCfg = (id) => Object.assign({ visible: true, cod: !!cfg.codDefault }, 
 /* The page may show only what the field contract allows, and an item with no
    selling price never appears at all. */
 let ITEMS = SAMPLE_ITEMS.slice();
-const visibleItems = () => ITEMS.filter((p) => itemCfg(p.id).visible !== false && Number(p.price) > 0);
+const visibleItems = () => ITEMS.filter((p) => !HIDDEN_CATS[String(p.category || '').trim().toLowerCase()]
+  && itemCfg(p.id).visible !== false && Number(p.price) > 0);
 const item = (id) => ITEMS.find((p) => p.id === id);
 const photoSrc = (p) => (/^(https?:|data:)/i.test(p.photo || '') ? p.photo : (PHOTOS[p.photo] || ''));
 /* A card always shows an image slot. With no photo, it shows a plainly neutral
@@ -1445,9 +1486,17 @@ function groups() {
     });
     const listed = {};
     const list = CARD_CATEGORIES.map((c) => {
-      const k = String(c.name || '').toLowerCase();
-      listed[k] = true;
-      const items = byCat[k] || [];
+      /* the label now, plus any label it carried before a rename */
+      const keys = [String(c.name || '').toLowerCase()]
+        .concat((c.match || []).map((m) => String(m).toLowerCase()));
+      keys.forEach((k) => { listed[k] = true; });
+      const seen = {};
+      const items = [];
+      keys.forEach((k) => (byCat[k] || []).forEach((it) => {
+        if (!it || seen[it.id]) return;
+        seen[it.id] = true;
+        items.push(it);
+      }));
       const subs = {};
       if (items.length) subs[c.name] = items.length;
       return { key: 'c:' + c.name.replace(/["<>]/g, ''), label: c.name, photo: c.photo, items: items, subs: subs };
@@ -2160,7 +2209,12 @@ function readCategoryList(card) {
     if (seen[k]) return;
     seen[k] = true;
     const photo = String(c.photo || c.photoThumb || '');
-    out.push({ name: name, photo: photo.length > 8 ? photo : '' });
+    out.push({
+      name: name,
+      photo: photo.length > 8 ? photo : '',
+      key: catKeyOf(c),
+      match: Array.isArray(c.match) ? c.match.slice() : []
+    });
   });
   return out;
 }
