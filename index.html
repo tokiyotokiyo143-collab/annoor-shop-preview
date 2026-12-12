@@ -1772,9 +1772,12 @@ function onPhoneInput(e) {
     else digits = digits.slice(0, 10);
   }
   if (el.value !== digits) el.value = digits;
-  const field = $('#fPhone'), hint = $('#cPhoneHint');
+  const field = el.closest ? el.closest('.field') : null;
   if (field) field.classList.toggle('err', digits.length > 0 && digits.length !== 10);
-  if (hint) hint.hidden = digits.length === 0 || digits.length === 10;
+  if (el.id === 'cPhone') {
+    const hint = $('#cPhoneHint');
+    if (hint) hint.hidden = digits.length === 0 || digits.length === 10;
+  }
 }
 
 function setPayment(method) {
@@ -1899,13 +1902,15 @@ function openCheck() {
       </div>
       <div class="field" id="fOPhone">
         <label for="orderPhone">Phone number you ordered with</label>
-        <input id="orderPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit mobile number" maxlength="14">
+        <input id="orderPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit mobile number" maxlength="16">
       </div>
       <div class="row"><button class="btn-primary" type="button" id="checkGo" style="width:100%">Check order</button></div>
       <div class="order-result" id="orderResult"></div>
     </div>`;
   sheet.hidden = false;
   document.body.style.overflow = 'hidden';
+  const op = $('#orderPhone');
+  if (op) op.addEventListener('input', onPhoneInput);
 }
 
 async function checkOrder() {
@@ -2100,6 +2105,8 @@ function openGameSheet(html, closable) {
     </div>`;
   sheet.hidden = false;
   document.body.style.overflow = 'hidden';
+  const gp = $('#pPhone');
+  if (gp) gp.addEventListener('input', onPhoneInput);
 }
 
 function closeGameSheet() {
@@ -2123,7 +2130,7 @@ function askPlayer() {
     </div>
     <div class="field" id="gPhone">
       <label for="pPhone">Phone number</label>
-      <input id="pPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit mobile number" maxlength="14">
+      <input id="pPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit mobile number" maxlength="16">
     </div>
     <div class="row"><button class="btn-primary" type="button" id="beginGame">Start</button></div>
     <div class="row"><button class="btn-ghost" type="button" data-close style="width:100%">Not now</button></div>`);
