@@ -758,9 +758,9 @@ async function loadSiteSettings() {
 
 const settingsArr = (s, k) => (s && Array.isArray(s[k]) ? s[k] : null);
 
-/* A category's fixed identity. The app writes it as `key`; the other names are
-   accepted so an older document still resolves. */
-const CAT_KEY_FIELDS = ['key', 'categoryKey', 'catKey'];
+/* A category's fixed identity: the app writes it as `key` on both the card's
+   categories and the settings overrides, and that is the only name read. */
+const CAT_KEY_FIELDS = ['key'];
 function catKeyOf(o) {
   if (!o || typeof o !== 'object') return '';
   for (let i = 0; i < CAT_KEY_FIELDS.length; i++) {
