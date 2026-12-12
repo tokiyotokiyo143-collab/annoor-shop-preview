@@ -741,7 +741,7 @@ const fsUrl = (path, query) => 'https://firestore.googleapis.com/v1/projects/' +
    The shop card is kept on the phone after the first visit, so a repeat visit
    paints the real stock at once and then quietly checks for a newer card. The
    logo is kept on its own because it is the heaviest field in the card. */
-const CARD_CACHE = 'annoor.card.v3.' + SLUG;
+const CARD_CACHE = 'annoor.card.v4.' + SLUG;
 const LOGO_CACHE = 'annoor.logo.v1.' + SLUG;
 const UPIQR_CACHE = 'annoor.upiqr.v1.' + SLUG;
 const CARD_CACHE_MAX_AGE = 1000 * 60 * 60 * 24 * 7;
@@ -1800,6 +1800,28 @@ function validPhone(v) {
   return digits.length === 10 || (digits.length === 12 && digits.startsWith('91'));
 }
 
+/* Cash is the pay-in-cash option, including cash on delivery. Asked again at the
+   moment of ordering, from the shop's own card, so an old cart cannot slip a cash
+   order through after the shop turned cash off. Missing codEnabled or codEligible
+   keeps today's behaviour. If the card cannot be read, the customer is not blocked. */
+async function cashStillAllowed() {
+  if (!liveReady()) return true;
+  try {
+    const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop),
+      'mask.fieldPaths=codEnabled&mask.fieldPaths=codDefault&mask.fieldPaths=items'));
+    if (!res.ok) return true;
+    const card = fsDoc(await res.json());
+    if (card.codEnabled === false) return false;
+    const index = Array.isArray(card.items) ? card.items : [];
+    const byId = {};
+    index.forEach((it) => { if (it && it.id) byId[String(it.id)] = it; });
+    return state.cart.every((l) => {
+      const it = byId[l.id];
+      return !it || it.codEligible !== false;
+    });
+  } catch (e) { return true; }
+}
+
 async function placeOrder() {
   const name = (($('#cName') || {}).value || '').trim();
   const phone = String(($('#cPhone') || {}).value || '').replace(/\D/g, '');
@@ -1816,6 +1838,16 @@ async function placeOrder() {
   /* the phone field shows its own message under it, so the toast is only for a
      missing name */
   if (bad) { if (name.length < 2) toast('Add your name'); return; }
+  if (state.payment === 'Cash' && !(await cashStillAllowed())) {
+    state.payment = 'UPI';
+    document.querySelectorAll('#payChoice button').forEach((b) => {
+      b.setAttribute('aria-pressed', b.getAttribute('data-pay') === 'UPI' ? 'true' : 'false');
+    });
+    const hint = $('#payHint');
+    if (hint) hint.textContent = 'Cash is not available for this order right now. Choose UPI to place it.';
+    toast('Cash is not available right now, choose UPI');
+    return;
+  }
 
   const orders = read(ORDERS_KEY, []);
   const order = {
