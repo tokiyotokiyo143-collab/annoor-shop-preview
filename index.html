@@ -737,6 +737,96 @@ const fsUrl = (path, query) => 'https://firestore.googleapis.com/v1/projects/' +
   '/databases/' + encodeURIComponent(LIVE.databaseId) + '/documents/' + path +
   '?key=' + encodeURIComponent(LIVE.apiKey) + (query ? '&' + query : '');
 
+/* ---------- the shop's website settings document ----------
+   A separate document the app owns: whether cash is on, the stock visibility
+   choices and the category name/photo overrides. It is read first and the card
+   fills in whatever it does not carry, so an absent or unreadable document
+   changes nothing at all. */
+const SETTINGS_SUFFIX = '/siteSettings/current';
+
+async function loadSiteSettings() {
+  if (!liveReady()) return null;
+  try {
+    const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + SETTINGS_SUFFIX));
+    if (!res.ok) return null;
+    const s = fsDoc(await res.json());
+    return s && typeof s === 'object' ? s : null;
+  } catch (e) { return null; }
+}
+
+const settingsArr = (s, k) => (s && Array.isArray(s[k]) ? s[k] : null);
+
+/* Fold the settings document into the card before anything is read off it. Each
+   field stands on its own: what the document does not carry keeps the card. */
+function mergeSettings(card, s) {
+  if (!card || !s) return card;
+  const out = Object.assign({}, card);
+  if (s.codEnabled === true || s.codEnabled === false) out.codEnabled = s.codEnabled;
+  /* the payment picked for the customer: the string "Cash" or "UPI". An older
+     boolean keeps its old meaning, whether the items allow cash at all. */
+  if (s.codDefault === 'Cash' || s.codDefault === 'UPI') out.defaultPayment = s.codDefault;
+  else if (typeof s.codDefault === 'boolean') out.codDefault = s.codDefault;
+
+  const hideIds = settingsArr(s, 'hiddenItemIds');
+  const hideSoldOut = String(s.stockMode || '').toLowerCase() === 'hide';
+  const index = readIndex(card);
+  if (index && (hideIds || hideSoldOut)) {
+    const gone = {};
+    (hideIds || []).forEach((id) => { gone[String(id)] = true; });
+    out.items = index.filter((e) => {
+      if (!e || typeof e !== 'object') return false;
+      if (gone[String(entryId(e))]) return false;
+      if (hideSoldOut && Number(e.pieces != null ? e.pieces : e.stock) === 0) return false;
+      return true;
+    });
+  }
+
+  const hiddenCats = settingsArr(s, 'hiddenCategories');
+  const overrides = settingsArr(s, 'categoryOverrides');
+  const order = settingsArr(s, 'categoryOrder');
+  if (hiddenCats || overrides || order) {
+    let cats = Array.isArray(card.categories)
+      ? card.categories.filter((c) => c && typeof c === 'object').map((c) => Object.assign({}, c))
+      : [];
+    if (overrides) {
+      const byName = {};
+      overrides.forEach((o) => { if (o && o.name) byName[String(o.name).toLowerCase()] = o; });
+      cats = cats.map((c) => {
+        const o = byName[String(c.name || '').toLowerCase()];
+        if (!o) return c;
+        return Object.assign({}, c, {
+          name: o.name || c.name,
+          photo: o.photo || c.photo,
+          photoThumb: o.photoThumb || c.photoThumb
+        });
+      });
+      /* an override for a category the card does not list still becomes a tile */
+      overrides.forEach((o) => {
+        if (!o || !o.name) return;
+        const k = String(o.name).toLowerCase();
+        if (cats.some((c) => String(c.name || '').toLowerCase() === k)) return;
+        cats.push({ name: o.name, photo: o.photo || '', photoThumb: o.photoThumb || '' });
+      });
+    }
+    if (hiddenCats) {
+      const off = {};
+      hiddenCats.forEach((n) => { off[String(n).toLowerCase()] = true; });
+      cats = cats.filter((c) => !off[String(c.name || '').toLowerCase()]);
+    }
+    if (order && order.length) {
+      const rank = {};
+      order.forEach((n, i) => { rank[String(n).toLowerCase()] = i; });
+      cats.sort((a, b) => {
+        const ra = rank[String(a.name || '').toLowerCase()];
+        const rb = rank[String(b.name || '').toLowerCase()];
+        return (ra === undefined ? 9999 : ra) - (rb === undefined ? 9999 : rb);
+      });
+    }
+    out.categories = cats;
+  }
+  return out;
+}
+
 /* ---------- what a returning visitor already knows ----------
    The shop card is kept on the phone after the first visit, so a repeat visit
    paints the real stock at once and then quietly checks for a newer card. The
@@ -935,6 +1025,7 @@ function applyShopDoc(d) {
   set('banner', d.bannerImage);
   set('upiId', d.upiId);
   set('upiQr', d.upiQr);
+  if (d.defaultPayment === 'Cash' || d.defaultPayment === 'UPI') cfg.defaultPayment = d.defaultPayment;
   if (d.deliveryCharge !== undefined && d.deliveryCharge !== null && d.deliveryCharge !== '') {
     cfg.deliveryCharge = Number(d.deliveryCharge) || 0;
   }
@@ -1075,7 +1166,7 @@ async function loadLiveCatalogue() {
       return 'missing';
     }
     if (shopRes.ok) {
-      card = fsDoc(await shopRes.json());
+      card = mergeSettings(fsDoc(await shopRes.json()), await settingsReady);
       index = applyCard(card);
       saveCardCache(card);
       if (!card.logo) loadLogoSoon();
@@ -1340,28 +1431,39 @@ function categories() {
 function groups() {
   /* his own categories first: one tile each, in his order, with his photo */
   if (CARD_CATEGORIES.length) {
+    /* category names are matched without regard to case: the app can write
+       "transparent case" on one item and "Transparent case" on another, and both
+       belong under the same tile */
     const byCat = {};
+    const byLabel = {};
     visibleItems().forEach((p) => {
       const name = String(p.category || '').trim();
       if (!name) return;
-      (byCat[name] = byCat[name] || []).push(p);
+      const k = name.toLowerCase();
+      if (!byCat[k]) { byCat[k] = []; byLabel[k] = name; }
+      byCat[k].push(p);
     });
     const listed = {};
     const list = CARD_CATEGORIES.map((c) => {
-      listed[c.name.toLowerCase()] = true;
-      const items = byCat[c.name] || [];
+      const k = String(c.name || '').toLowerCase();
+      listed[k] = true;
+      const items = byCat[k] || [];
       const subs = {};
       if (items.length) subs[c.name] = items.length;
       return { key: 'c:' + c.name.replace(/["<>]/g, ''), label: c.name, photo: c.photo, items: items, subs: subs };
     });
     /* stock the card does not list still gets a tile, so nothing becomes unreachable */
-    Object.keys(byCat).forEach((name) => {
-      if (listed[name.toLowerCase()] || !byCat[name].length) return;
+    Object.keys(byCat).forEach((k) => {
+      if (listed[k] || !byCat[k].length) return;
+      const label = byLabel[k];
       const subs = {};
-      subs[name] = byCat[name].length;
-      list.push({ key: 'c:' + name.replace(/["<>]/g, ''), label: name, photo: '', items: byCat[name], subs: subs });
+      subs[label] = byCat[k].length;
+      list.push({ key: 'c:' + label.replace(/["<>]/g, ''), label: label, photo: '', items: byCat[k], subs: subs });
     });
-    return list;
+    /* an empty tile looks broken, so a category with nothing in it is left out.
+       If that would empty the whole home screen, the list stays as it is. */
+    const withStock = list.filter((g) => g.items.length > 0);
+    return withStock.length ? withStock : list;
   }
   const byKey = {};
   GROUP_DEFS.concat([GROUP_OTHER]).forEach((g) => {
@@ -1511,20 +1613,28 @@ function renderGrid() {
   } else {
     const g = currentGroup();
     if (!g) { $('#grid').innerHTML = ''; return; }
-    rows = g.items.filter((p) => state.category === 'All' || p.category === state.category);
+    const pick = String(state.category || '').toLowerCase();
+    rows = g.items.filter((p) => pick === 'all' || String(p.category || '').toLowerCase() === pick);
     $('#listTitle').textContent = g.label;
     $('#listCount').textContent = rows.length + (rows.length === 1 ? ' item' : ' items');
   }
 
+  /* the same category written with different capitals is one heading */
   const byCat = {};
-  rows.forEach((p) => { (byCat[p.category] = byCat[p.category] || []).push(p); });
+  const catLabel = {};
+  rows.forEach((p) => {
+    const name = String(p.category || '').trim();
+    const k = name.toLowerCase();
+    if (!byCat[k]) { byCat[k] = []; catLabel[k] = name; }
+    byCat[k].push(p);
+  });
   const cats = Object.keys(byCat);
 
   let html = '';
   if (cats.length > 1 && (state.category === 'All' || q)) {
     cats.forEach((cat) => {
       html += `<section class="catgroup">
-        <div class="cathead"><h2>${cat}</h2><span>${byCat[cat].length} item${byCat[cat].length > 1 ? 's' : ''}</span></div>
+        <div class="cathead"><h2>${catLabel[cat]}</h2><span>${byCat[cat].length} item${byCat[cat].length > 1 ? 's' : ''}</span></div>
         <div class="grid">${byCat[cat].map(cardHtml).join('')}</div>
       </section>`;
     });
@@ -1708,7 +1818,7 @@ function openCart() {
 function openCheckout() {
   if (state.cart.length === 0) return;
   const sheet = $('#checkoutSheet');
-  state.payment = 'Cash';
+  state.payment = (cfg.defaultPayment === 'UPI' || cfg.defaultPayment === 'Cash') ? cfg.defaultPayment : 'Cash';
   sheet.innerHTML = `
     <div class="sheet-backdrop" data-close></div>
     <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Place your order">
@@ -1738,13 +1848,13 @@ function openCheckout() {
       <div class="field">
         <label>Payment</label>
         <div class="pay" id="payChoice">
-          <button type="button" data-pay="Cash" aria-pressed="true">Cash at shop</button>
-          <button type="button" data-pay="UPI" aria-pressed="false">UPI</button>
+          <button type="button" data-pay="Cash" aria-pressed="${state.payment === 'Cash'}">Cash at shop</button>
+          <button type="button" data-pay="UPI" aria-pressed="${state.payment === 'UPI'}">UPI</button>
         </div>
         <div class="hint" id="payHint">${codAllowed() ? 'Cash on delivery is available for these items.' : 'Cash means pay at the counter when you collect.'}</div>
       </div>
 
-      <div id="upiBox" hidden>${upiBoxHtml()}</div>
+      <div id="upiBox" ${state.payment === 'UPI' ? '' : 'hidden'}>${upiBoxHtml()}</div>
 
       <div class="row">
         <button class="btn-primary" id="placeOrder" type="button">Place order \u00B7 ${money(cartTotal())}</button>
@@ -1807,11 +1917,19 @@ function validPhone(v) {
 async function cashStillAllowed() {
   if (!liveReady()) return true;
   try {
-    const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop),
-      'mask.fieldPaths=codEnabled&mask.fieldPaths=codDefault&mask.fieldPaths=items'));
-    if (!res.ok) return true;
-    const card = fsDoc(await res.json());
-    if (card.codEnabled === false) return false;
+    const base = LIVE.shopPath + encodeURIComponent(LIVE.shop);
+    const both = await Promise.all([
+      fetch(fsUrl(base + SETTINGS_SUFFIX, 'mask.fieldPaths=codEnabled')),
+      fetch(fsUrl(base, 'mask.fieldPaths=codEnabled&mask.fieldPaths=codDefault&mask.fieldPaths=items'))
+    ]);
+    const settings = both[0] && both[0].ok ? fsDoc(await both[0].json()) : null;
+    const card = both[1] && both[1].ok ? fsDoc(await both[1].json()) : null;
+    /* the settings document wins when it says anything about cash */
+    const cod = settings && (settings.codEnabled === true || settings.codEnabled === false)
+      ? settings.codEnabled
+      : (card ? card.codEnabled : undefined);
+    if (cod === false) return false;
+    if (!card) return true;
     const index = Array.isArray(card.items) ? card.items : [];
     const byId = {};
     index.forEach((it) => { if (it && it.id) byId[String(it.id)] = it; });
@@ -2735,6 +2853,12 @@ if (cachedLogo) cfg.logo = cachedLogo;
 applyShop();
 render();
 initBubble();
+/* the settings document is read alongside the card; a slow or missing one
+   never holds up the shop */
+const settingsReady = Promise.race([
+  loadSiteSettings(),
+  new Promise((r) => setTimeout(() => r(null), 2500))
+]);
 loadLiveCatalogue().then((status) => {
   const live = status === 'live' || status === 'empty';
   setStockPill(live);
