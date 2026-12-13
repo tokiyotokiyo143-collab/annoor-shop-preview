@@ -236,6 +236,16 @@ h1 .pink{color:var(--pink)}
   background:radial-gradient(120% 90% at 50% 0%,#1B1B22,#0A0A0E 70%);margin-bottom:16px;position:relative;
 }
 .sheet-img img{width:100%;height:100%;object-fit:cover}
+/* a product with more than one picture: swipe the strip, dots say where you are */
+.galwrap{position:absolute;inset:0}
+.gal{position:relative;height:100%}
+.gal-track{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.gal-track::-webkit-scrollbar{display:none}
+.gal-slide{flex:0 0 100%;height:100%;scroll-snap-align:center;scroll-snap-stop:always}
+.gal-slide img{width:100%;height:100%;object-fit:cover;display:block}
+.gal-dots{position:absolute;left:0;right:0;bottom:12px;display:flex;gap:6px;justify-content:center;z-index:2;pointer-events:none}
+.gal-dot{pointer-events:auto;width:7px;height:7px;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.34);cursor:pointer;transition:width .18s ease,background .18s ease}
+.gal-dot.on{width:18px;border-radius:4px;background:var(--pink)}
 .sheet-model{font-size:21px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px;line-height:1.2}
 .sheet-colour{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);margin:0 0 4px}
 .sheet-price{font-size:26px;font-weight:700;letter-spacing:-.03em;margin:12px 0 2px}
@@ -1035,9 +1045,15 @@ function fsFields(obj) {
 }
 
 /* Only the field-contract fields are copied out of a catalogue document. */
+/* A product's pictures: an optional `photos` array in the order the shop wants
+   them shown, with `photo` and `photoThumb` kept as the first one. A product with
+   no array behaves exactly as it did before. */
+const cleanPhotos = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.length > 8) : []);
+
 function toItem(d) {
   const price = Number(d.sellingPrice != null ? d.sellingPrice : d.price) || 0;
-  const photo = d.photo || d.photoThumb || d.photoUrl || d.photoURL || d.imageUrl || '';
+  const photos = cleanPhotos(d.photos);
+  const photo = photos[0] || d.photo || d.photoThumb || d.photoUrl || d.photoURL || d.imageUrl || '';
   return {
     id: d.id,
     model: d.model || d.name || 'Item',
@@ -1047,6 +1063,8 @@ function toItem(d) {
     price: price,
     pieces: Number(d.pieces != null ? d.pieces : d.stock) || 0,
     photo: photo,
+    photos: photos,
+    photoCount: Math.max(photos.length, Number(d.photoCount) || 0, photo ? 1 : 0),
     hex: d.hex || '#1a1a1f'
   };
 }
@@ -1092,20 +1110,38 @@ function readIndex(card) {
 }
 const entryId = (e) => e.id || e.itemId || e.docId || e.key || '';
 function entryHasPhoto(e) {
+  if (Number(e && e.photoCount) > 0) return true;
   const k = ['hasPhoto', 'photoExists', 'hasImage', 'photo'].find((n) => n in e);
   if (!k) return true;
   if (k === 'photo') return !!(e.photo && String(e.photo).length > 8);
   return e[k] !== false;
 }
 
-/* A published item's photo lives in its own document; read only that document. */
-async function fetchItemPhoto(id) {
+/* A product's pictures live in its own document. One read serves both the grid,
+   which only ever shows the thumbnail, and the product page, which shows the full
+   strip. The result is kept for the rest of the session. */
+const itemMediaCache = new Map();
+async function fetchItemMedia(id) {
+  if (itemMediaCache.has(id)) return itemMediaCache.get(id);
+  const out = { thumb: '', photos: [] };
   try {
     const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + LIVE.itemsSuffix + '/' + encodeURIComponent(id)));
-    if (!res.ok) return '';
-    const d = fsDoc(await res.json());
-    return d.photo || d.photoThumb || d.photoUrl || d.photoURL || d.imageUrl || '';
-  } catch (e) { return ''; }
+    if (res.ok) {
+      const d = fsDoc(await res.json());
+      const list = cleanPhotos(d.photos);
+      const one = d.photo || d.photoUrl || d.photoURL || d.imageUrl || '';
+      const thumb = d.photoThumb || '';
+      out.photos = list.length ? list : (one ? [one] : (thumb ? [thumb] : []));
+      out.thumb = thumb || out.photos[0] || '';
+    }
+  } catch (e) {}
+  itemMediaCache.set(id, out);
+  return out;
+}
+/* The grid wants the small one; the full pictures wait until a product page opens. */
+async function fetchItemPhoto(id) {
+  const m = await fetchItemMedia(id);
+  return m.thumb || m.photos[0] || '';
 }
 
 /* Grid from the index straight away, photos filling in as their documents land. */
@@ -1387,6 +1423,76 @@ const mediaHtml = (p) => {
   if (src) return '<img src="' + src + '" alt="' + p.model + ' ' + p.color + '" loading="lazy" width="640" height="640">';
   return noImgHtml(p.id);
 };
+
+/* How many pictures this product has: the ones already read, else the count the
+   card published, else just the one. One picture draws exactly what it drew before. */
+const galleryCount = (p) => {
+  const known = Array.isArray(p.photos) && p.photos.length ? p.photos.length : 0;
+  return Math.max(known, Number(p.photoCount) || 0, photoSrc(p) ? 1 : 0);
+};
+
+function galleryHtml(p) {
+  const n = galleryCount(p);
+  if (n < 2) return mediaHtml(p);
+  const list = Array.isArray(p.photos) && p.photos.length ? p.photos : [];
+  const first = photoSrc(p) || '';
+  let slides = '';
+  for (let i = 0; i < n; i++) {
+    const src = list[i] || first;
+    slides += '<div class="gal-slide">' + (src
+      ? '<img src="' + src + '" alt="' + p.model + ' ' + p.color + ', photo ' + (i + 1) + ' of ' + n + '" loading="' + (i === 0 ? 'eager' : 'lazy') + '" decoding="async">'
+      : noImgHtml(p.id)) + '</div>';
+  }
+  let dots = '';
+  for (let i = 0; i < n; i++) {
+    dots += '<button type="button" class="gal-dot' + (i === 0 ? ' on' : '') + '" data-gal="' + i + '" aria-label="Photo ' + (i + 1) + ' of ' + n + '"></button>';
+  }
+  return '<div class="gal" id="gal">'
+    + '<div class="gal-track" id="galTrack">' + slides + '</div>'
+    + '<div class="gal-dots" id="galDots">' + dots + '</div>'
+    + '</div>';
+}
+
+/* Swiping moves the strip, the dots say where you are, and tapping a dot jumps.
+   The full pictures are read when the page opens, so a product with four photos
+   never slows the grid down. */
+function wireGallery(p) {
+  const track = $('#galTrack');
+  if (!track || !p) return;
+  const dots = Array.prototype.slice.call(document.querySelectorAll('#galDots .gal-dot'));
+  const setDot = () => {
+    const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+    dots.forEach((d, k) => d.classList.toggle('on', k === i));
+  };
+  track.addEventListener('scroll', setDot, { passive: true });
+  dots.forEach((d) => d.addEventListener('click', () => {
+    const i = Number(d.getAttribute('data-gal')) || 0;
+    if (track.scrollTo) track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' });
+    else track.scrollLeft = i * track.clientWidth;
+  }));
+  if (Array.isArray(p.photos) && p.photos.length) return;
+  fetchItemMedia(p.id).then((m) => {
+    const host = $('#galWrap');
+    const it = item(p.id);
+    if (!host || !it || !m.photos.length || !m.photos.length) return;
+    it.photos = m.photos;
+    it.photoCount = Math.max(it.photoCount || 0, m.photos.length);
+    if (!it.photo) it.photo = m.photos[0];
+    if (!host.querySelector('#galTrack')) {
+      host.innerHTML = galleryHtml(it);
+      wireGallery(it);
+      return;
+    }
+    /* the strip is already on screen: fill it with the real pictures */
+    const imgs = host.querySelectorAll('#galTrack .gal-slide img');
+    if (imgs.length === m.photos.length) {
+      m.photos.forEach((src, i) => { if (imgs[i] && imgs[i].getAttribute('src') !== src) imgs[i].setAttribute('src', src); });
+    } else {
+      host.innerHTML = galleryHtml(it);
+      wireGallery(it);
+    }
+  });
+}
 
 const state = {
   view: 'home',
@@ -1723,7 +1829,7 @@ function openItem(id) {
     <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="${p.model}">
       <div class="grab"></div>
       <div class="sheet-img">
-        ${mediaHtml(p)}
+        <div class="galwrap" id="galWrap">${galleryHtml(p)}</div>
         <button class="like ${mine[p.id] ? 'on' : ''}" type="button" data-like="${p.id}" aria-label="Like ${p.model}" aria-pressed="${!!mine[p.id]}" style="right:10px;top:10px">
           <svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round"><path d="M12 20s-7-4.4-7-9.3A3.9 3.9 0 0 1 12 8a3.9 3.9 0 0 1 7 2.7C19 15.6 12 20 12 20z"/></svg>
         </button>
@@ -1751,6 +1857,7 @@ function openItem(id) {
     </div>`;
   sheet.hidden = false;
   document.body.style.overflow = 'hidden';
+  wireGallery(p);
 }
 
 function closeSheets() {
