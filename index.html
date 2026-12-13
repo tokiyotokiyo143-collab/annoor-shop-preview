@@ -1457,24 +1457,27 @@ function galleryHtml(p) {
    The full pictures are read when the page opens, so a product with four photos
    never slows the grid down. */
 function wireGallery(p) {
+  if (!p) return;
   const track = $('#galTrack');
-  if (!track || !p) return;
-  const dots = Array.prototype.slice.call(document.querySelectorAll('#galDots .gal-dot'));
-  const setDot = () => {
-    const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
-    dots.forEach((d, k) => d.classList.toggle('on', k === i));
-  };
-  track.addEventListener('scroll', setDot, { passive: true });
-  dots.forEach((d) => d.addEventListener('click', () => {
-    const i = Number(d.getAttribute('data-gal')) || 0;
-    if (track.scrollTo) track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' });
-    else track.scrollLeft = i * track.clientWidth;
-  }));
+  if (track) {
+    const dots = Array.prototype.slice.call(document.querySelectorAll('#galDots .gal-dot'));
+    const setDot = () => {
+      const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+      dots.forEach((d, k) => d.classList.toggle('on', k === i));
+    };
+    track.addEventListener('scroll', setDot, { passive: true });
+    dots.forEach((d) => d.addEventListener('click', () => {
+      const i = Number(d.getAttribute('data-gal')) || 0;
+      if (track.scrollTo) track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' });
+      else track.scrollLeft = i * track.clientWidth;
+    }));
+  }
+  /* one picture on screen so far: the rest may be waiting in the product document */
   if (Array.isArray(p.photos) && p.photos.length) return;
   fetchItemMedia(p.id).then((m) => {
     const host = $('#galWrap');
     const it = item(p.id);
-    if (!host || !it || !m.photos.length || !m.photos.length) return;
+    if (!host || !it || !m.photos.length) return;
     it.photos = m.photos;
     it.photoCount = Math.max(it.photoCount || 0, m.photos.length);
     if (!it.photo) it.photo = m.photos[0];
