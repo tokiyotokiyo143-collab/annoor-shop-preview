@@ -251,6 +251,22 @@ h1 .pink{color:var(--pink)}
 .sheet-price{font-size:26px;font-weight:700;letter-spacing:-.03em;margin:12px 0 2px}
 .sheet-price small{font-size:11.5px;font-weight:500;color:var(--muted);margin-left:8px;letter-spacing:0}
 .sheet-fits{font-size:12px;color:var(--text);opacity:.85;margin:8px 0 0;line-height:1.45}
+/* the options the shop set, right under the name so the price and the choice sit
+   together near the top of the page */
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.opt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:9px 13px;border-radius:13px;
+  border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer;line-height:1.15}
+.opt .opt-label{font-size:13px;font-weight:600;letter-spacing:-.01em}
+.opt .opt-price{font-size:11.5px;color:var(--muted)}
+.opt.on{border-color:var(--pink);background:rgba(255,31,142,.12)}
+.opt.on .opt-price{color:var(--pink)}
+/* his description: three lines, expandable, so Add to cart stays close */
+.details{margin:14px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.details h4{margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.detail-text{margin:0;font-size:12.5px;line-height:1.55;color:var(--text);white-space:pre-wrap}
+.detail-text.clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.detail-text.open{display:block;-webkit-line-clamp:unset;overflow:visible}
+.detail-more{margin-top:8px;padding:0;border:0;background:none;color:var(--pink);font-size:12px;font-weight:600;cursor:pointer}
 .sheet-note{font-size:12px;color:var(--muted);line-height:1.5;margin:10px 0 0}
 .row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:18px}
 .qty{display:flex;align-items:center;gap:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
@@ -1050,10 +1066,21 @@ function fsFields(obj) {
    no array behaves exactly as it did before. */
 const cleanPhotos = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.length > 8) : []);
 
+/* A product's options: a label the shop writes and the full selling price for
+   that option, not an extra amount. No options means the product's own price. */
+const cleanOptions = (list) => (Array.isArray(list)
+  ? list.map((o) => ({
+      label: String((o && (o.label != null ? o.label : o.name)) || '').trim(),
+      price: Number(o && (o.price != null ? o.price : o.sellingPrice)) || 0
+    })).filter((o) => o.label && o.price > 0)
+  : []);
+
 function toItem(d) {
   const price = Number(d.sellingPrice != null ? d.sellingPrice : d.price) || 0;
   const photos = cleanPhotos(d.photos);
   const photo = photos[0] || d.photo || d.photoThumb || d.photoUrl || d.photoURL || d.imageUrl || '';
+  const options = cleanOptions(d.options);
+  const details = String(d.details != null ? d.details : (d.description || '')).trim();
   return {
     id: d.id,
     model: d.model || d.name || 'Item',
@@ -1065,6 +1092,8 @@ function toItem(d) {
     photo: photo,
     photos: photos,
     photoCount: Math.max(photos.length, Number(d.photoCount) || 0, photo ? 1 : 0),
+    options: options,
+    details: details,
     hex: d.hex || '#1a1a1f'
   };
 }
@@ -1123,7 +1152,7 @@ function entryHasPhoto(e) {
 const itemMediaCache = new Map();
 async function fetchItemMedia(id) {
   if (itemMediaCache.has(id)) return itemMediaCache.get(id);
-  const out = { thumb: '', photos: [] };
+  const out = { thumb: '', photos: [], options: [], details: '' };
   try {
     const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + LIVE.itemsSuffix + '/' + encodeURIComponent(id)));
     if (res.ok) {
@@ -1133,6 +1162,8 @@ async function fetchItemMedia(id) {
       const thumb = d.photoThumb || '';
       out.photos = list.length ? list : (one ? [one] : (thumb ? [thumb] : []));
       out.thumb = thumb || out.photos[0] || '';
+      out.options = cleanOptions(d.options);
+      out.details = String(d.details != null ? d.details : (d.description || '')).trim();
     }
   } catch (e) {}
   itemMediaCache.set(id, out);
@@ -1299,8 +1330,8 @@ async function sendLiveOrder(order, code) {
       customerPhone: order.phone,
       address: order.address,
       note: order.note,
-      lines: order.items.map((l) => l.model + ' x' + l.qty + ' - ' + money(l.price * l.qty)),
-      items: order.items.map((l) => ({ id: l.id, model: l.model, qty: l.qty, price: l.price })),
+      lines: order.items.map((l) => l.model + (l.option ? ' (' + l.option + ')' : '') + ' x' + l.qty + ' - ' + money(l.price * l.qty)),
+      items: order.items.map((l) => ({ id: l.id, model: l.model, qty: l.qty, price: l.price, option: l.option || '' })),
       total: order.total,
       payment: order.payment,
       status: 'new',
@@ -1475,9 +1506,25 @@ function wireGallery(p) {
   /* one picture on screen so far: the rest may be waiting in the product document */
   if (Array.isArray(p.photos) && p.photos.length) return;
   fetchItemMedia(p.id).then((m) => {
-    const host = $('#galWrap');
     const it = item(p.id);
-    if (!host || !it || !m.photos.length) return;
+    if (!it) return;
+    /* options and details arrive with the same read */
+    if ((!it.options || !it.options.length) && m.options && m.options.length) {
+      it.options = m.options;
+      const row = $('#optRow');
+      if (row) {
+        row.innerHTML = optChipsHtml(it);
+        row.hidden = false;
+        chooseOption(it.options[0].label);
+      }
+    }
+    if (!it.details && m.details) {
+      it.details = m.details;
+      const box = $('#detailBox');
+      if (box && !box.innerHTML.trim()) { box.innerHTML = detailsHtml(it); wireDetails(); }
+    }
+    const host = $('#galWrap');
+    if (!host || !m.photos.length) return;
     it.photos = m.photos;
     it.photoCount = Math.max(it.photoCount || 0, m.photos.length);
     if (!it.photo) it.photo = m.photos[0];
@@ -1510,7 +1557,17 @@ function loadCart() {
   try {
     const raw = sessionStorage.getItem('annoor-cart.' + SLUG);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((l) => l && l.id && l.qty > 0 && item(l.id)) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((l) => l && l.id && l.qty > 0 && item(l.id)).map((l) => {
+      const opt = String(l.opt || '').trim();
+      return {
+        id: l.id,
+        qty: Number(l.qty) || 1,
+        key: l.key || (l.id + '::' + opt.toLowerCase()),
+        opt: opt,
+        price: Number(l.price) || (item(l.id) ? Number(item(l.id).price) || 0 : 0)
+      };
+    });
   } catch (e) { return []; }
 }
 function saveCart() {
@@ -1518,8 +1575,20 @@ function saveCart() {
 }
 
 const $ = (sel) => document.querySelector(sel);
+/* the shop types option labels and details himself, so they are escaped before
+   they go into the page */
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* a cart line is one product with one chosen option; the option is part of the
+   line's identity, so two options of the same product are two lines */
+const lineKey = (l) => (l && (l.key || l.id)) || '';
+const linePrice = (l) => {
+  const own = Number(l && l.price);
+  if (own > 0) return own;
+  const p = item(l ? l.id : '');
+  return p ? Number(p.price) || 0 : 0;
+};
 const cartCount = () => state.cart.reduce((n, l) => n + l.qty, 0);
-const cartSubtotal = () => state.cart.reduce((n, l) => n + l.qty * item(l.id).price, 0);
+const cartSubtotal = () => state.cart.reduce((n, l) => n + l.qty * linePrice(l), 0);
 const deliveryCharge = () => (cartCount() > 0 ? Number(cfg.deliveryCharge) || 0 : 0);
 const cartTotal = () => cartSubtotal() + deliveryCharge();
 const likes = () => read(LIKES_KEY, {});
@@ -1818,12 +1887,14 @@ function renderGrid() {
 
 let sheetQty = 1;
 let sheetItem = null;
+let sheetOpt = null;
 
 function openItem(id) {
   const p = item(id);
   if (!p) return;
   sheetItem = p;
   sheetQty = 1;
+  sheetOpt = (p.options && p.options.length) ? { label: p.options[0].label, price: p.options[0].price } : null;
   const c = itemCfg(p.id);
   const likeMap = likes(), mine = myLikes();
   const sheet = $('#itemSheet');
@@ -1839,8 +1910,10 @@ function openItem(id) {
       </div>
       <h2 class="sheet-model">${p.model}</h2>
       <p class="sheet-colour"><span class="swatch" style="background:${p.hex}"></span>${p.color} \u00B7 ${p.category}</p>
+      <div class="opts" id="optRow"${p.options && p.options.length ? '' : ' hidden'}>${optChipsHtml(p)}</div>
+      <p class="sheet-price" id="sheetPrice">${money(sheetOpt ? sheetOpt.price : p.price)}<small>${p.pieces > 0 ? 'in stock at the shop' : 'sold out'}</small></p>
       ${p.fits ? `<p class="sheet-fits">Fits: ${p.fits}</p>` : ''}
-      <p class="sheet-price">${money(p.price)}<small>${p.pieces > 0 ? 'in stock at the shop' : 'sold out'}</small></p>
+      <div id="detailBox">${detailsHtml(p)}</div>
       <p class="sheet-note">${p.pieces > 0
         ? 'Pick it up at the counter, or order here and the shop will confirm.'
         : 'This one is finished. Ask at the counter and the shop will get it for you.'}</p>
@@ -1861,6 +1934,7 @@ function openItem(id) {
   sheet.hidden = false;
   document.body.style.overflow = 'hidden';
   wireGallery(p);
+  wireDetails();
 }
 
 function closeSheets() {
@@ -1876,29 +1950,79 @@ function refreshSheetPrice() {
   if (el) el.textContent = sheetQty;
   const btn = $('#sheetAdd');
   if (btn && sheetItem && sheetItem.pieces > 0) {
-    btn.textContent = 'Add to cart \u00B7 ' + money(sheetItem.price * sheetQty);
+    btn.textContent = 'Add to cart \u00B7 ' + money((sheetOpt ? sheetOpt.price : sheetItem.price) * sheetQty);
   }
+}
+
+/* The options the shop set for this product: a label and that option's own full
+   price. Tapping one changes the price shown and what Add to cart charges. */
+const optChipsHtml = (p) => (p.options || []).map((o, i) =>
+  '<button type="button" class="opt' + (i === 0 ? ' on' : '') + '" data-opt="' + esc(o.label) + '" aria-pressed="' + (i === 0) + '">'
+  + '<span class="opt-label">' + esc(o.label) + '</span>'
+  + '<span class="opt-price">' + money(o.price) + '</span></button>').join('');
+
+function chooseOption(label) {
+  if (!sheetItem) return;
+  const o = (sheetItem.options || []).filter((x) => x.label === label)[0];
+  if (!o) return;
+  sheetOpt = { label: o.label, price: o.price };
+  document.querySelectorAll('#optRow .opt').forEach((b) => {
+    const on = b.getAttribute('data-opt') === label;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  const priceEl = $('#sheetPrice');
+  if (priceEl) {
+    priceEl.innerHTML = money(o.price) + '<small>' + (sheetItem.pieces > 0 ? 'in stock at the shop' : 'sold out') + '</small>';
+  }
+  refreshSheetPrice();
+}
+
+/* His description, shown short and expandable, so the page does not turn into one
+   long scroll before Add to cart. */
+function detailsHtml(p) {
+  const txt = String(p.details || '').trim();
+  if (!txt) return '';
+  return '<div class="details" id="details"><h4>Details</h4>'
+    + '<p class="detail-text clamped" id="detailText">' + esc(txt) + '</p>'
+    + '<button class="detail-more" type="button" id="detailMore" hidden>Show more</button></div>';
+}
+
+function wireDetails() {
+  const t = $('#detailText');
+  const more = $('#detailMore');
+  if (!t || !more) return;
+  more.hidden = !(t.scrollHeight > t.clientHeight + 4);
+  more.addEventListener('click', () => {
+    const open = t.classList.toggle('open');
+    more.textContent = open ? 'Show less' : 'Show more';
+  });
 }
 
 /* ---------- cart ---------- */
 
-function addToCart(id, qty) {
+function addToCart(id, qty, opt, optPrice) {
   const p = item(id);
   if (!p || p.pieces <= 0) return;
-  const line = state.cart.find((l) => l.id === id);
+  const label = String(opt || '').trim();
+  const price = Number(optPrice) > 0 ? Number(optPrice) : Number(p.price) || 0;
+  const key = id + '::' + label.toLowerCase();
+  const line = state.cart.find((l) => lineKey(l) === key);
   const already = line ? line.qty : 0;
   const allowed = Math.max(0, Math.min(p.pieces, already + qty));
   if (allowed === already) { toast('Only ' + p.pieces + ' in stock'); return; }
-  if (line) line.qty = allowed; else state.cart.push({ id, qty: allowed });
+  if (line) line.qty = allowed;
+  else state.cart.push({ id: id, qty: allowed, key: key, opt: label, price: price });
   saveCart(); renderCart(); renderGrid();
-  toast(p.model + ' added');
+  toast(p.model + (label ? ' \u00B7 ' + label : '') + ' added');
 }
 
-function setQty(id, qty) {
-  const p = item(id);
-  const line = state.cart.find((l) => l.id === id);
+function setQty(key, qty) {
+  const line = state.cart.find((l) => lineKey(l) === key);
   if (!line) return;
-  if (qty <= 0) state.cart = state.cart.filter((l) => l.id !== id);
+  const p = item(line.id);
+  if (!p) return;
+  if (qty <= 0) state.cart = state.cart.filter((l) => lineKey(l) !== key);
   else line.qty = Math.min(qty, p.pieces);
   saveCart(); renderCart(); renderGrid();
 }
@@ -1926,18 +2050,20 @@ function renderCart() {
 
   const lines = state.cart.map((l) => {
     const p = item(l.id);
+    const k = esc(lineKey(l));
+    const opt = l.opt ? ' \u00B7 ' + esc(l.opt) : '';
     return `<div class="cart-line">
       ${photoSrc(p) ? `<img src="${photoSrc(p)}" alt="">` : noImgHtml()}
       <div class="info">
         <div class="name">${p.model}</div>
-        <div class="meta">${p.color}</div>
+        <div class="meta">${p.color}${opt}</div>
       </div>
       <div class="right">
-        <div class="line-price">${money(p.price * l.qty)}</div>
+        <div class="line-price">${money(linePrice(l) * l.qty)}</div>
         <div class="mini-qty">
-          <button type="button" data-dec="${p.id}" aria-label="Less">\u2212</button>
+          <button type="button" data-dec="${k}" aria-label="Less">\u2212</button>
           <span>${l.qty}</span>
-          <button type="button" data-inc="${p.id}" aria-label="More">+</button>
+          <button type="button" data-inc="${k}" aria-label="More">+</button>
         </div>
       </div>
     </div>`;
@@ -2138,7 +2264,7 @@ async function placeOrder() {
     status: 'new',
     items: state.cart.map((l) => {
       const p = item(l.id);
-      return { id: l.id, model: p ? p.model : l.id, price: p ? p.price : 0, qty: l.qty };
+      return { id: l.id, model: p ? p.model : l.id, price: linePrice(l), qty: l.qty, option: l.opt || '' };
     }),
     subtotal: cartSubtotal(),
     delivery: deliveryCharge(),
@@ -2984,6 +3110,9 @@ document.addEventListener('click', (e) => {
   if (t.closest('#beginGame')) { beginGame(); return; }
   if (t.closest('#gameSubmit')) { submitAnswer(); return; }
 
+  const opt = t.closest('[data-opt]');
+  if (opt) { chooseOption(opt.getAttribute('data-opt')); return; }
+
   const pay = t.closest('[data-pay]');
   if (pay) { setPayment(pay.dataset.pay); return; }
 
@@ -2992,12 +3121,12 @@ document.addEventListener('click', (e) => {
     sheetQty = Math.max(1, Math.min(sheetItem ? sheetItem.pieces : 1, sheetQty + Number(q.dataset.q)));
     refreshSheetPrice(); return;
   }
-  if (t.closest('#sheetAdd')) { addToCart(sheetItem.id, sheetQty); closeSheets(); return; }
+  if (t.closest('#sheetAdd')) { addToCart(sheetItem.id, sheetQty, sheetOpt ? sheetOpt.label : '', sheetOpt ? sheetOpt.price : 0); closeSheets(); return; }
 
   const inc = t.closest('[data-inc]');
-  if (inc) { const l = state.cart.find((x) => x.id === inc.dataset.inc); setQty(inc.dataset.inc, (l ? l.qty : 0) + 1); return; }
+  if (inc) { const l = state.cart.find((x) => lineKey(x) === inc.dataset.inc); setQty(inc.dataset.inc, (l ? l.qty : 0) + 1); return; }
   const dec = t.closest('[data-dec]');
-  if (dec) { const l = state.cart.find((x) => x.id === dec.dataset.dec); setQty(dec.dataset.dec, (l ? l.qty : 1) - 1); return; }
+  if (dec) { const l = state.cart.find((x) => lineKey(x) === dec.dataset.dec); setQty(dec.dataset.dec, (l ? l.qty : 1) - 1); return; }
 });
 
 document.addEventListener('keydown', (e) => {
