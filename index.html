@@ -856,10 +856,7 @@ function mergeSettings(card, s) {
      boolean keeps its old meaning, whether the items allow cash at all. */
   if (s.codDefault === 'Cash' || s.codDefault === 'UPI') out.defaultPayment = s.codDefault;
   else if (typeof s.codDefault === 'boolean') out.codDefault = s.codDefault;
-  if (s.deliveryExtraItem !== undefined && s.deliveryExtraItem !== null && s.deliveryExtraItem !== '') {
-    const extra = Number(s.deliveryExtraItem);
-    if (isFinite(extra) && extra >= 0) out.deliveryExtraItem = extra;
-  }
+
 
   const hideIds = settingsArr(s, 'hiddenItemIds');
   const hiddenCats = settingsArr(s, 'hiddenCategories');
@@ -1125,10 +1122,6 @@ function applyShopDoc(d) {
   set('upiId', d.upiId);
   set('upiQr', d.upiQr);
   if (d.defaultPayment === 'Cash' || d.defaultPayment === 'UPI') cfg.defaultPayment = d.defaultPayment;
-  if (d.deliveryExtraItem !== undefined && d.deliveryExtraItem !== null && d.deliveryExtraItem !== '') {
-    const extra = Number(d.deliveryExtraItem);
-    if (isFinite(extra) && extra >= 0) cfg.deliveryExtraItem = extra;
-  }
   if (d.deliveryCharge !== undefined && d.deliveryCharge !== null && d.deliveryCharge !== '') {
     cfg.deliveryCharge = Number(d.deliveryCharge) || 0;
   }
@@ -1614,16 +1607,10 @@ const linePrice = (l) => {
 const cartCount = () => state.cart.reduce((n, l) => n + l.qty, 0);
 const cartSubtotal = () => state.cart.reduce((n, l) => n + l.qty * linePrice(l), 0);
 /* Delivery: a product's own charge when the app sets one, otherwise the shop
-   default. Never both. For a whole order the charge is the highest item delivery
-   plus a fixed amount for each extra item, both set by the shop. */
-const DELIVERY_EXTRA_DEFAULT = 20;
+   default. Never both, and charged once for the order: the highest of them.
+   With no product delivery set this is exactly the shop-level charge it has
+   always been. */
 const shopDelivery = () => Number(cfg.deliveryCharge) || 0;
-const deliveryExtraItem = () => {
-  const raw = cfg.deliveryExtraItem;
-  if (raw === undefined || raw === null || raw === '') return DELIVERY_EXTRA_DEFAULT;
-  const n = Number(raw);
-  return isFinite(n) && n >= 0 ? n : DELIVERY_EXTRA_DEFAULT;
-};
 const itemDelivery = (id) => {
   const p = item(id);
   const own = Number(p && p.delivery);
@@ -1633,15 +1620,9 @@ const lineDelivery = (l) => {
   const own = Number(l && l.delivery);
   return own > 0 ? own : itemDelivery(l ? l.id : '');
 };
-/* one item: its own delivery. More than one: the highest of them, plus the shop's
-   per-extra-item amount for every item after the first. No delivery set anywhere
-   keeps delivery at zero, exactly as before. */
 const orderDelivery = () => {
   if (!state.cart.length) return 0;
-  const base = state.cart.reduce((n, l) => Math.max(n, lineDelivery(l)), 0);
-  if (!(base > 0)) return 0;
-  const count = cartCount();
-  return base + (count > 1 ? deliveryExtraItem() * (count - 1) : 0);
+  return state.cart.reduce((n, l) => Math.max(n, lineDelivery(l)), 0);
 };
 const deliveryCharge = () => (cartCount() > 0 ? orderDelivery() : 0);
 const cartTotal = () => cartSubtotal() + deliveryCharge();
@@ -2006,7 +1987,7 @@ function deliveryLinesHtml(p) {
   const base = itemDelivery(p.id);
   const unit = sheetOpt ? sheetOpt.price : p.price;
   if (!(base > 0)) return '';
-  const d = base + (sheetQty > 1 ? deliveryExtraItem() * (sheetQty - 1) : 0);
+  const d = base;
   return '<div class="dline"><span>Price</span><b>' + money(unit) + '</b></div>'
     + '<div class="dline"><span>Delivery</span><b>' + money(d) + '</b></div>'
     + '<div class="dline dline-total"><span>Total</span><b>' + money(unit * sheetQty + d) + '</b></div>';
@@ -2023,9 +2004,7 @@ function refreshSheetPrice() {
   const btn = $('#sheetAdd');
   if (btn && sheetItem && sheetItem.pieces > 0) {
     const unit = sheetOpt ? sheetOpt.price : sheetItem.price;
-    const base = itemDelivery(sheetItem.id);
-    const del = base > 0 ? base + (sheetQty > 1 ? deliveryExtraItem() * (sheetQty - 1) : 0) : 0;
-    btn.textContent = 'Add to cart \u00B7 ' + money(unit * sheetQty + del);
+    btn.textContent = 'Add to cart \u00B7 ' + money(unit * sheetQty + itemDelivery(sheetItem.id));
   }
 }
 
@@ -2150,9 +2129,7 @@ function renderCart() {
     ${lines}
     ${delivery > 0 ? `<div class="totals small"><span>Delivery (${cartCount()} item${cartCount() > 1 ? 's' : ''})</span><b>${money(delivery)}</b></div>` : ''}
     <div class="totals"><span>Total</span><span>${money(cartTotal())}</span></div>
-    ${delivery > 0 ? '<p class="lead" style="margin-top:2px">Delivery is charged once for this order: the highest item delivery'
-      + (cartCount() > 1 && deliveryExtraItem() > 0 ? ' plus ' + money(deliveryExtraItem()) + ' for each extra item' : '')
-      + '. It is already in the total, nothing extra to pay at checkout.</p>' : ''}
+    ${delivery > 0 ? '<p class="lead" style="margin-top:2px">Delivery is charged once for this order and is already in the total. Nothing extra to pay at checkout.</p>' : ''}
     <p class="lead" style="margin-top:6px">${codAllowed() ? 'Cash on delivery available for these items.' : 'Pick up and pay at the shop.'}</p>
     <div class="row">
       <button class="btn-primary" id="toCheckout" type="button">Place order</button>
