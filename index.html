@@ -1346,6 +1346,7 @@ async function sendLiveOrder(order, code) {
     const body = { fields: fsFields({
       customerName: order.name,
       customerPhone: order.phone,
+      altPhone: order.altPhone || '',
       address: order.address,
       note: order.note,
       lines: order.items.map((l, i) => {
@@ -1394,6 +1395,7 @@ function itemNamesFor(order) {
 async function sendOrderLookup(order, code, stamp) {
   try {
     const phoneLast4 = String(order.phone || '').replace(/\D/g, '').slice(-4);
+    const altPhoneLast4 = String(order.altPhone || '').replace(/\D/g, '').slice(-4);
     const count = (order.items || []).reduce((n, l) => n + (Number(l.qty) || 1), 0);
     const body = { fields: fsFields({
       code: code,
@@ -1401,9 +1403,11 @@ async function sendOrderLookup(order, code, stamp) {
       total: Math.round(Number(order.total) || 0),
       itemCount: count,
       itemNames: itemNamesFor(order),
+      address: String(order.address || '').trim(),
       createdAt: { timestampValue: stamp },
       deliveryDate: '',
-      phoneLast4: phoneLast4
+      phoneLast4: phoneLast4,
+      altPhoneLast4: altPhoneLast4
     }) };
     const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + '/orderLookup',
       'documentId=' + encodeURIComponent(code)), {
@@ -2201,6 +2205,11 @@ function openCheckout() {
         <input id="cPhone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit mobile number" maxlength="16">
         <div class="hint" id="cPhoneHint" hidden>Phone number must be exactly 10 digits.</div>
       </div>
+      <div class="field" id="fPhone2">
+        <label for="cPhone2">Second number <span class="muted">(optional)</span></label>
+        <input id="cPhone2" type="tel" inputmode="numeric" autocomplete="tel" placeholder="Another number the shop can call" maxlength="16">
+        <div class="hint" id="cPhone2Hint" hidden>Second number must be exactly 10 digits.</div>
+      </div>
 
       <div class="field">
         <label for="cAddress">Address <span class="muted">(only if you want it delivered)</span></label>
@@ -2233,6 +2242,8 @@ function openCheckout() {
   document.body.style.overflow = 'hidden';
   const phoneEl = $('#cPhone');
   if (phoneEl) phoneEl.addEventListener('input', onPhoneInput);
+  const phone2El = $('#cPhone2');
+  if (phone2El) phone2El.addEventListener('input', onPhoneInput);
 }
 
 /* The phone field takes exactly ten digits. Typing past ten does nothing, and a
@@ -2253,6 +2264,10 @@ function onPhoneInput(e) {
   if (el.id === 'cPhone') {
     const hint = $('#cPhoneHint');
     if (hint) hint.hidden = digits.length === 0 || digits.length === 10;
+  }
+  if (el.id === 'cPhone2') {
+    const hint2 = $('#cPhone2Hint');
+    if (hint2) hint2.hidden = digits.length === 0 || digits.length === 10;
   }
 }
 
@@ -2309,6 +2324,7 @@ async function cashStillAllowed() {
 async function placeOrder() {
   const name = (($('#cName') || {}).value || '').trim();
   const phone = String(($('#cPhone') || {}).value || '').replace(/\D/g, '');
+  const altPhone = String(($('#cPhone2') || {}).value || '').replace(/\D/g, '');
   const address = (($('#cAddress') || {}).value || '').trim();
   const note = (($('#cNote') || {}).value || '').trim();
   let bad = false;
@@ -2319,6 +2335,12 @@ async function placeOrder() {
     if (hint) hint.hidden = false;
     bad = true;
   } else { $('#fPhone').classList.remove('err'); }
+  if (altPhone.length && altPhone.length !== 10) {
+    $('#fPhone2').classList.add('err');
+    const hint2 = $('#cPhone2Hint');
+    if (hint2) hint2.hidden = false;
+    bad = true;
+  } else { $('#fPhone2').classList.remove('err'); }
   /* the phone field shows its own message under it, so the toast is only for a
      missing name */
   if (bad) { if (name.length < 2) toast('Add your name'); return; }
@@ -2339,6 +2361,7 @@ async function placeOrder() {
     at: Date.now(),
     name: name,
     phone: phone.replace(/\D/g, '').slice(-10),
+    altPhone: altPhone ? altPhone.slice(-10) : '',
     address: address,
     note: note,
     payment: state.payment,
@@ -2382,7 +2405,7 @@ async function placeOrder() {
           : 'Pay ' + money(order.total) + ' when you collect. The shop confirms your order.'}</p>
         ${liveOk ? `<p class="code-label">Your order code</p>
         <span class="order-id code-big">${codeShown(code)}</span>
-        <p class="code-hint">Save this code. Tap <b>Check order</b> at the top of the page any time to see if the shop has confirmed it.</p>`
+        <p class="code-hint">Save this code. Tap <b>My order</b> at the top of the page any time to see if the shop has confirmed it.</p>`
         : `<span class="order-id">${order.id}</span>`}
         <p style="margin-top:14px">${liveReady() && LIVE.orders && !liveOk
           ? 'The shop did not get this order just now. Please send it once more in a moment.'
@@ -2399,6 +2422,9 @@ async function placeOrder() {
    One document read by that code. The orders collection is never listed from
    the site, so nobody can page through other people's orders. */
 const ORDER_STATUS = { new: 'Pending', pending: 'Pending', confirmed: 'Confirmed', cancelled: 'Cancelled', delivered: 'Delivered' };
+/* the order the customer just found, kept only in memory so the edit screen can
+   save the change without ever reading the private order document */
+let LAST_ORDER = null;
 
 function openCheck() {
   let last = '';
@@ -2460,11 +2486,22 @@ async function checkOrder() {
       : '<p class="muted">No order found with that code and number. Check both and try again.</p>';
     return;
   }
-  const last4 = String(doc.phoneLast4 || '');
-  if (last4 && last4 !== phone.slice(-4)) {
+  const typed4 = phone.slice(-4);
+  const keys = [doc.phoneLast4, doc.altPhoneLast4].map((v) => String(v || '')).filter(Boolean);
+  if (keys.length && keys.indexOf(typed4) === -1) {
     out.innerHTML = '<p class="muted">No order found with that code and number. Check both and try again.</p>';
     return;
   }
+  LAST_ORDER = { doc: doc, code: code };
+  out.innerHTML = orderResultHtml(doc, code);
+}
+
+/* The found order, drawn from the small public lookup document only: the status,
+   what was ordered, the total, the delivery note, the address the shop will
+   deliver to, and the last four digits of the numbers on the order. The full
+   phone numbers are never kept on that document, so holding a code never hands
+   anyone the number that unlocks the check. */
+function orderResultHtml(doc, code) {
   const status = ORDER_STATUS[String(doc.status || '').toLowerCase()] || 'Pending';
   const placed = doc.createdAt ? new Date(doc.createdAt) : null;
   const placedOk = placed && !isNaN(placed.getTime());
@@ -2474,13 +2511,95 @@ async function checkOrder() {
   let when = 'The shop has not set a delivery day yet.';
   if (status === 'Cancelled') when = 'The shop cancelled this order. Call the shop if you need to know more.';
   else if (dayOk) when = 'Delivery date: ' + day.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + '.';
-  out.innerHTML =
-    '<div class="status-row"><span class="status-pill ' + status.toLowerCase() + '">' + status + '</span></div>' +
+  const addr = String(doc.address || '').trim();
+  const ends = [String(doc.phoneLast4 || ''), String(doc.altPhoneLast4 || '')].filter(Boolean);
+  return '<div class="status-row"><span class="status-pill ' + status.toLowerCase() + '">' + status + '</span></div>' +
     '<p class="code-hint">Order ' + codeShown(code) + (placedOk ? ' placed ' + placed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '') + '</p>' +
     (doc.itemNames ? '<p class="order-items">' + esc(String(doc.itemNames)) + '</p>' : '') +
     '<div class="order-lines"><div class="order-line"><span>' + (count > 0 ? count + ' item' + (count > 1 ? 's' : '') : 'Your order') + '</span><span>' + money(Number(doc.total) || 0) + '</span></div>' +
     '<div class="order-line total"><span>Total</span><span>' + money(Number(doc.total) || 0) + '</span></div></div>' +
-    '<p class="delivery-note">' + when + '</p>';
+    '<p class="delivery-note">' + when + '</p>' +
+    (addr ? '<p class="order-addr">Deliver to: ' + esc(addr) + '</p>' : '<p class="order-addr">No delivery address yet. Use Edit details if you want it delivered.</p>') +
+    (ends.length ? '<p class="code-hint">Phone ends ' + ends.map((x) => esc(x)).join(' and ') + '</p>' : '') +
+    (status === 'Pending' ? '<div class="row"><button class="btn-ghost" type="button" id="orderEdit" style="width:100%">Edit details</button></div>' : '');
+}
+
+/* Changing the phone or the address after the order was placed. The code plus a
+   number already proved the order is theirs. Both writes are blind: the exact
+   fields only, on the lookup the customer reads and on the order the shop reads,
+   and only while the order is still new. */
+function openOrderEdit() {
+  if (!LAST_ORDER) return;
+  const out = $('#orderResult');
+  if (!out) return;
+  const doc = LAST_ORDER.doc;
+  const addr = String(doc.address || '').trim();
+  const p4 = String(doc.phoneLast4 || '');
+  const a4 = String(doc.altPhoneLast4 || '');
+  out.innerHTML =
+    '<p class="code-hint">Change the number the shop calls or the address it delivers to. The shop sees the change straight away.</p>' +
+    '<div class="field"><label for="eAddress">Delivery address</label>' +
+    '<input id="eAddress" type="text" autocomplete="street-address" placeholder="House, street, area" value="' + esc(addr) + '"></div>' +
+    '<div class="field"><label for="ePhone">Phone number <span class="muted">' + (p4 ? '(now ends ' + esc(p4) + ')' : '') + '</span></label>' +
+    '<input id="ePhone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="16" placeholder="Type the new 10 digit number"></div>' +
+    '<div class="field"><label for="ePhone2">Second number <span class="muted">' + (a4 ? '(now ends ' + esc(a4) + ')' : '(optional)') + '</span></label>' +
+    '<input id="ePhone2" type="tel" inputmode="numeric" autocomplete="tel" maxlength="16" placeholder="Type the other number"></div>' +
+    '<div class="row"><button class="btn-primary" type="button" id="orderSave" style="width:100%">Save details</button></div>' +
+    '<div class="row"><button class="btn-ghost" type="button" id="orderCancel" style="width:100%">Back to my order</button></div>';
+  ['ePhone', 'ePhone2'].forEach((id) => { const el = $('#' + id); if (el) el.addEventListener('input', onPhoneInput); });
+}
+
+/* One document write with only the named fields touched. */
+async function patchFields(path, fields, mask) {
+  try {
+    const q = mask.map((m) => 'updateMask.fieldPaths=' + encodeURIComponent(m)).join('&');
+    const res = await fetch(fsUrl(path, q), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: fsFields(fields) })
+    });
+    return res.ok;
+  } catch (e) { return false; }
+}
+
+async function saveOrderDetails() {
+  if (!LAST_ORDER) return;
+  const out = $('#orderResult');
+  if (!out) return;
+  const code = LAST_ORDER.code;
+  const address = String(($('#eAddress') || {}).value || '').trim();
+  const phone = String(($('#ePhone') || {}).value || '').replace(/\D/g, '');
+  const alt = String(($('#ePhone2') || {}).value || '').replace(/\D/g, '');
+  if (phone && phone.length !== 10) { out.insertAdjacentHTML('afterbegin', '<p class="muted">The new phone number must be 10 digits.</p>'); return; }
+  if (alt && alt.length !== 10) { out.insertAdjacentHTML('afterbegin', '<p class="muted">The second number must be 10 digits.</p>'); return; }
+  if (!liveReady()) { out.innerHTML = '<p class="muted">Changing details is not switched on yet. Call the shop and they will change it for you.</p>'; return; }
+  const stamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const lookupFields = { address: address, editedAt: { timestampValue: stamp } };
+  const lookupMask = ['address', 'editedAt'];
+  if (phone) { lookupFields.phoneLast4 = phone.slice(-4); lookupMask.push('phoneLast4'); }
+  if (alt) { lookupFields.altPhoneLast4 = alt.slice(-4); lookupMask.push('altPhoneLast4'); }
+  const orderFields = { address: address, customerEditedAt: { timestampValue: stamp } };
+  const orderMask = ['address', 'customerEditedAt'];
+  if (phone) { orderFields.customerPhone = phone; orderMask.push('customerPhone'); }
+  if (alt) { orderFields.altPhone = alt; orderMask.push('altPhone'); }
+  out.innerHTML = '<p class="muted">Saving your details...</p>';
+  const base = LIVE.shopPath + encodeURIComponent(LIVE.shop);
+  const okLookup = await patchFields(base + '/orderLookup/' + encodeURIComponent(code), lookupFields, lookupMask);
+  const okOrder = await patchFields(base + LIVE.ordersSuffix + '/' + encodeURIComponent(code), orderFields, orderMask);
+  if (!okLookup && !okOrder) {
+    out.innerHTML = '<p class="muted">Could not save your change just now. Please try again in a moment.</p>' +
+      '<div class="row"><button class="btn-ghost" type="button" id="orderEdit" style="width:100%">Try again</button></div>';
+    return;
+  }
+  const next = Object.assign({}, LAST_ORDER.doc);
+  next.address = address;
+  if (phone) next.phoneLast4 = phone.slice(-4);
+  if (alt) next.altPhoneLast4 = alt.slice(-4);
+  LAST_ORDER = { doc: next, code: code };
+  const note = (okLookup && okOrder)
+    ? 'Your details were updated. The shop sees the change.'
+    : (okLookup ? 'This screen is updated, but the shop did not get the change. Please try again in a moment.' : 'The shop has your change, but this screen could not refresh it. Check the order again in a moment.');
+  out.innerHTML = orderResultHtml(next, code) + '<p class="code-hint">' + note + '</p>';
 }
 
 /* ---------- game: questions published on the shop card ----------
@@ -3155,6 +3274,12 @@ document.addEventListener('click', (e) => {
   if (zoomImg) { openImageZoom(zoomImg.src); return; }
   if (t.closest('#checkOrderBtn')) { openCheck(); return; }
   if (t.closest('#checkGo')) { checkOrder(); return; }
+  if (t.closest('#orderEdit')) { openOrderEdit(); return; }
+  if (t.closest('#orderSave')) { saveOrderDetails(); return; }
+  if (t.closest('#orderCancel')) {
+    if (LAST_ORDER) { const o = $('#orderResult'); if (o) o.innerHTML = orderResultHtml(LAST_ORDER.doc, LAST_ORDER.code); }
+    return;
+  }
 
   const like = t.closest('[data-like]');
   if (like) { toggleLike(like.dataset.like, e); return; }
