@@ -2416,54 +2416,45 @@ async function checkOrder() {
   if (code.length < 6) { out.innerHTML = '<p class="muted">Type the code from your order.</p>'; return; }
   if (phone.length !== 10) { out.innerHTML = '<p class="muted">Type the 10 digit phone number you ordered with.</p>'; return; }
   out.innerHTML = '<p class="muted">Looking for your order...</p>';
-  /* The small public lookup document is written at checkout, but the shop's app
-     does not update it yet when it confirms, cancels or sets a delivery day, so
-     the track screen keeps reading the order document until that build is live.
-     Then this becomes a single read of orderLookup/<code> with no fallback. */
-  /* codes are made in capitals; an order placed before that has a mixed case id,
-     so try the typed value too before saying it is not there */
+  /* This screen reads the small public lookup document only - the code, the
+     status, the total, the item count, the dates and the last four digits of the
+     phone. The order document itself is never read here, so it does not need to
+     be readable by a visitor at all. */
   const typed = String(($('#orderCode') || {}).value || '').replace(/[^0-9A-Za-z]/g, '');
   const tries = typed && typed !== code ? [code, typed] : [code];
-  let res = null;
+  let res = null, doc = null;
   for (let i = 0; i < tries.length; i++) {
     try {
-      res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + LIVE.ordersSuffix + '/' + encodeURIComponent(tries[i])));
+      res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + '/orderLookup/' + encodeURIComponent(tries[i])));
     } catch (e) { res = null; }
-    if (res && res.ok) { code = tries[i]; break; }
+    if (res && res.ok) { code = tries[i]; doc = fsDoc(await res.json()); break; }
     if (res && res.status !== 404) break;
   }
-  if (!res || !res.ok) {
+  if (!res || !res.ok || !doc) {
     out.innerHTML = (res && res.status === 403)
       ? '<p class="muted">Order checking is not switched on yet. Call the shop and they will tell you where your order is.</p>'
       : '<p class="muted">No order found with that code and number. Check both and try again.</p>';
     return;
   }
-  let o = null;
-  try { o = fsDoc(await res.json()); } catch (e) { o = null; }
-  const mine = String((o && o.customerPhone) || '').replace(/\D/g, '').slice(-10);
-  /* the phone is the second check: an order only opens for the number on it */
-  if (!o || !mine || mine !== phone) {
+  const last4 = String(doc.phoneLast4 || '');
+  if (last4 && last4 !== phone.slice(-4)) {
     out.innerHTML = '<p class="muted">No order found with that code and number. Check both and try again.</p>';
     return;
   }
-  const status = ORDER_STATUS[String(o.status || '').toLowerCase()] || 'Pending';
-  const days = Number(o.deliveryDays) || 0;
-  const placed = o.createdAt ? new Date(o.createdAt) : null;
+  const status = ORDER_STATUS[String(doc.status || '').toLowerCase()] || 'Pending';
+  const placed = doc.createdAt ? new Date(doc.createdAt) : null;
   const placedOk = placed && !isNaN(placed.getTime());
+  const count = Number(doc.itemCount) || 0;
+  const day = doc.deliveryDate ? new Date(doc.deliveryDate) : null;
+  const dayOk = day && !isNaN(day.getTime());
   let when = 'The shop has not set a delivery day yet.';
   if (status === 'Cancelled') when = 'The shop cancelled this order. Call the shop if you need to know more.';
-  else if (days > 0 && placedOk) {
-    const due = new Date(placed.getTime() + days * 86400000);
-    when = 'Delivery promise: ' + days + ' days, around ' +
-      due.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + '.';
-  }
-  const items = Array.isArray(o.items) ? o.items : [];
-  const lines = items.map((l) => '<div class="order-line"><span>' + (l.model || 'Item') + ' x' + (l.qty || 1) +
-    '</span><span>' + money(Number(l.price || 0) * Number(l.qty || 1)) + '</span></div>').join('');
+  else if (dayOk) when = 'Delivery date: ' + day.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + '.';
   out.innerHTML =
     '<div class="status-row"><span class="status-pill ' + status.toLowerCase() + '">' + status + '</span></div>' +
     '<p class="code-hint">Order ' + codeShown(code) + (placedOk ? ' placed ' + placed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '') + '</p>' +
-    (lines ? '<div class="order-lines">' + lines + '<div class="order-line total"><span>Total</span><span>' + money(Number(o.total) || 0) + '</span></div></div>' : '') +
+    '<div class="order-lines"><div class="order-line"><span>' + (count > 0 ? count + ' item' + (count > 1 ? 's' : '') : 'Your order') + '</span><span>' + money(Number(doc.total) || 0) + '</span></div>' +
+    '<div class="order-line total"><span>Total</span><span>' + money(Number(doc.total) || 0) + '</span></div></div>' +
     '<p class="delivery-note">' + when + '</p>';
 }
 
