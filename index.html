@@ -2449,7 +2449,7 @@ async function placeOrder() {
    first time it is needed, so the shop page itself stays light. Nothing here
    reads another customer's data: every read and write is scoped to the signed-in
    uid by the database rules. */
-const SIGNIN_READY = true;    /* Google sign-in is live: authorised domain and provider are on */
+const SIGNIN_READY = false;   /* off until a real customer sign-in is proven end to end */
 let USER = null;              /* {uid, name, email} of the signed-in customer, or null */
 let ADDRESSES = [];           /* the signed-in customer's saved addresses */
 let fbPromise = null;
