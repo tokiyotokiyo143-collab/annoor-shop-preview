@@ -250,6 +250,12 @@ h1 .pink{color:var(--pink)}
 .sheet-colour{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);margin:0 0 4px}
 .sheet-price{font-size:26px;font-weight:700;letter-spacing:-.03em;margin:12px 0 2px}
 .sheet-price small{font-size:11.5px;font-weight:500;color:var(--muted);margin-left:8px;letter-spacing:0}
+/* price, that product's delivery, and the total, kept as separate lines */
+.dlines{margin:10px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.dline{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:2px 0}
+.dline b{color:var(--text);font-weight:600}
+.dline-total{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-size:13.5px;color:var(--text);font-weight:600}
+.line-delivery{font-size:11px;color:var(--muted);margin-top:2px}
 .sheet-fits{font-size:12px;color:var(--text);opacity:.85;margin:8px 0 0;line-height:1.45}
 /* the options the shop set, right under the name so the price and the choice sit
    together near the top of the page */
@@ -1081,6 +1087,7 @@ function toItem(d) {
   const photo = photos[0] || d.photo || d.photoThumb || d.photoUrl || d.photoURL || d.imageUrl || '';
   const options = cleanOptions(d.options);
   const details = String(d.details != null ? d.details : (d.description || '')).trim();
+  const delivery = Number(d.deliveryCharge != null ? d.deliveryCharge : d.delivery) || 0;
   return {
     id: d.id,
     model: d.model || d.name || 'Item',
@@ -1094,6 +1101,7 @@ function toItem(d) {
     photoCount: Math.max(photos.length, Number(d.photoCount) || 0, photo ? 1 : 0),
     options: options,
     details: details,
+    delivery: delivery,
     hex: d.hex || '#1a1a1f'
   };
 }
@@ -1152,7 +1160,7 @@ function entryHasPhoto(e) {
 const itemMediaCache = new Map();
 async function fetchItemMedia(id) {
   if (itemMediaCache.has(id)) return itemMediaCache.get(id);
-  const out = { thumb: '', photos: [], options: [], details: '' };
+  const out = { thumb: '', photos: [], options: [], details: '', delivery: 0 };
   try {
     const res = await fetch(fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + LIVE.itemsSuffix + '/' + encodeURIComponent(id)));
     if (res.ok) {
@@ -1164,6 +1172,7 @@ async function fetchItemMedia(id) {
       out.thumb = thumb || out.photos[0] || '';
       out.options = cleanOptions(d.options);
       out.details = String(d.details != null ? d.details : (d.description || '')).trim();
+      out.delivery = Number(d.deliveryCharge != null ? d.deliveryCharge : d.delivery) || 0;
     }
   } catch (e) {}
   itemMediaCache.set(id, out);
@@ -1330,8 +1339,9 @@ async function sendLiveOrder(order, code) {
       customerPhone: order.phone,
       address: order.address,
       note: order.note,
-      lines: order.items.map((l) => l.model + (l.option ? ' (' + l.option + ')' : '') + ' x' + l.qty + ' - ' + money(l.price * l.qty)),
-      items: order.items.map((l) => ({ id: l.id, model: l.model, qty: l.qty, price: l.price, option: l.option || '' })),
+      lines: order.items.map((l) => l.model + (l.option ? ' (' + l.option + ')' : '') + ' x' + l.qty + ' - ' + money(l.price * l.qty)
+        + (Number(l.delivery) > 0 ? ' + ' + money(l.delivery) + ' delivery' : '')),
+      items: order.items.map((l) => ({ id: l.id, model: l.model, qty: l.qty, price: l.price, option: l.option || '', delivery: Number(l.delivery) || 0 })),
       total: order.total,
       payment: order.payment,
       status: 'new',
@@ -1523,6 +1533,10 @@ function wireGallery(p) {
       const box = $('#detailBox');
       if (box && !box.innerHTML.trim()) { box.innerHTML = detailsHtml(it); wireDetails(); }
     }
+    if (!(Number(it.delivery) > 0) && Number(m.delivery) > 0) {
+      it.delivery = Number(m.delivery);
+      refreshSheetPrice();
+    }
     const host = $('#galWrap');
     if (!host || !m.photos.length) return;
     it.photos = m.photos;
@@ -1589,7 +1603,26 @@ const linePrice = (l) => {
 };
 const cartCount = () => state.cart.reduce((n, l) => n + l.qty, 0);
 const cartSubtotal = () => state.cart.reduce((n, l) => n + l.qty * linePrice(l), 0);
-const deliveryCharge = () => (cartCount() > 0 ? Number(cfg.deliveryCharge) || 0 : 0);
+/* Delivery: a product's own charge when the app sets one, otherwise the shop
+   default. Never both. ONE switch decides whether each line is charged its own
+   delivery or the order is charged the highest one once. */
+const DELIVERY_PER_LINE = true;
+const shopDelivery = () => Number(cfg.deliveryCharge) || 0;
+const itemDelivery = (id) => {
+  const p = item(id);
+  const own = Number(p && p.delivery);
+  return own > 0 ? own : shopDelivery();
+};
+const lineDelivery = (l) => {
+  const own = Number(l && l.delivery);
+  return own > 0 ? own : itemDelivery(l ? l.id : '');
+};
+const orderDelivery = () => {
+  if (!state.cart.length) return 0;
+  if (DELIVERY_PER_LINE) return state.cart.reduce((n, l) => n + lineDelivery(l), 0);
+  return state.cart.reduce((n, l) => Math.max(n, lineDelivery(l)), 0);
+};
+const deliveryCharge = () => (cartCount() > 0 ? orderDelivery() : 0);
 const cartTotal = () => cartSubtotal() + deliveryCharge();
 const likes = () => read(LIKES_KEY, {});
 const myLikes = () => read('annoor.mylikes.v1.' + SLUG, {});
@@ -1912,6 +1945,7 @@ function openItem(id) {
       <p class="sheet-colour"><span class="swatch" style="background:${p.hex}"></span>${p.color} \u00B7 ${p.category}</p>
       <div class="opts" id="optRow"${p.options && p.options.length ? '' : ' hidden'}>${optChipsHtml(p)}</div>
       <p class="sheet-price" id="sheetPrice">${money(sheetOpt ? sheetOpt.price : p.price)}<small>${p.pieces > 0 ? 'in stock at the shop' : 'sold out'}</small></p>
+      <div class="dlines" id="deliveryLines"${itemDelivery(p.id) > 0 ? '' : ' hidden'}>${deliveryLinesHtml(p)}</div>
       ${p.fits ? `<p class="sheet-fits">Fits: ${p.fits}</p>` : ''}
       <div id="detailBox">${detailsHtml(p)}</div>
       <p class="sheet-note">${p.pieces > 0
@@ -1945,12 +1979,29 @@ function closeSheets() {
   document.body.style.overflow = '';
 }
 
+/* Price, that product's delivery, and the total, shown as separate lines so the
+   customer sees what the delivery costs before they add it. */
+function deliveryLinesHtml(p) {
+  const d = itemDelivery(p.id);
+  const unit = sheetOpt ? sheetOpt.price : p.price;
+  if (!(d > 0)) return '';
+  return '<div class="dline"><span>Price</span><b>' + money(unit) + '</b></div>'
+    + '<div class="dline"><span>Delivery</span><b>' + money(d) + '</b></div>'
+    + '<div class="dline dline-total"><span>Total</span><b>' + money(unit * sheetQty + d) + '</b></div>';
+}
+
 function refreshSheetPrice() {
   const el = $('#sheetQty');
   if (el) el.textContent = sheetQty;
+  const lines = $('#deliveryLines');
+  if (lines && sheetItem) {
+    lines.innerHTML = deliveryLinesHtml(sheetItem);
+    lines.hidden = !(itemDelivery(sheetItem.id) > 0);
+  }
   const btn = $('#sheetAdd');
   if (btn && sheetItem && sheetItem.pieces > 0) {
-    btn.textContent = 'Add to cart \u00B7 ' + money((sheetOpt ? sheetOpt.price : sheetItem.price) * sheetQty);
+    const unit = sheetOpt ? sheetOpt.price : sheetItem.price;
+    btn.textContent = 'Add to cart \u00B7 ' + money(unit * sheetQty + itemDelivery(sheetItem.id));
   }
 }
 
@@ -2060,6 +2111,7 @@ function renderCart() {
       </div>
       <div class="right">
         <div class="line-price">${money(linePrice(l) * l.qty)}</div>
+        ${lineDelivery(l) > 0 ? `<div class="line-delivery">+ ${money(lineDelivery(l))} delivery</div>` : ''}
         <div class="mini-qty">
           <button type="button" data-dec="${k}" aria-label="Less">\u2212</button>
           <span>${l.qty}</span>
@@ -2074,6 +2126,7 @@ function renderCart() {
     ${lines}
     ${delivery > 0 ? `<div class="totals small"><span>Delivery</span><b>${money(delivery)}</b></div>` : ''}
     <div class="totals"><span>Total</span><span>${money(cartTotal())}</span></div>
+    ${delivery > 0 ? '<p class="lead" style="margin-top:2px">Delivery is included in the total. Nothing extra to pay at checkout.</p>' : ''}
     <p class="lead" style="margin-top:6px">${codAllowed() ? 'Cash on delivery available for these items.' : 'Pick up and pay at the shop.'}</p>
     <div class="row">
       <button class="btn-primary" id="toCheckout" type="button">Place order</button>
@@ -2110,6 +2163,7 @@ function openCheckout() {
       <div class="grab"></div>
       <h3>Place your order</h3>
       <p class="lead">${cartCount()} item${cartCount() > 1 ? 's' : ''} \u00B7 ${money(cartTotal())}. The shop confirms on your phone.</p>
+      ${deliveryCharge() > 0 ? `<p class="lead" style="margin-top:2px">Includes ${money(deliveryCharge())} delivery.</p>` : ''}
 
       <div class="field" id="fName">
         <label for="cName">Your name</label>
@@ -2264,7 +2318,7 @@ async function placeOrder() {
     status: 'new',
     items: state.cart.map((l) => {
       const p = item(l.id);
-      return { id: l.id, model: p ? p.model : l.id, price: linePrice(l), qty: l.qty, option: l.opt || '' };
+      return { id: l.id, model: p ? p.model : l.id, price: linePrice(l), qty: l.qty, option: l.opt || '', delivery: lineDelivery(l) };
     }),
     subtotal: cartSubtotal(),
     delivery: deliveryCharge(),
