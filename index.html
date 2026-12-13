@@ -1339,8 +1339,11 @@ async function sendLiveOrder(order, code) {
       customerPhone: order.phone,
       address: order.address,
       note: order.note,
-      lines: order.items.map((l) => l.model + (l.option ? ' (' + l.option + ')' : '') + ' x' + l.qty + ' - ' + money(l.price * l.qty)
-        + (Number(l.delivery) > 0 ? ' + ' + money(l.delivery) + ' delivery' : '')),
+      lines: order.items.map((l, i) => {
+        const base = l.model + (l.option ? ' (' + l.option + ')' : '') + ' x' + l.qty + ' - ' + money(l.price * l.qty);
+        if (DELIVERY_PER_LINE) return base + (Number(l.delivery) > 0 ? ' + ' + money(l.delivery) + ' delivery' : '');
+        return base + (i === 0 && Number(order.delivery) > 0 ? ' + ' + money(order.delivery) + ' delivery (whole order)' : '');
+      }),
       items: order.items.map((l) => ({ id: l.id, model: l.model, qty: l.qty, price: l.price, option: l.option || '', delivery: Number(l.delivery) || 0 })),
       total: order.total,
       payment: order.payment,
@@ -1606,7 +1609,7 @@ const cartSubtotal = () => state.cart.reduce((n, l) => n + l.qty * linePrice(l),
 /* Delivery: a product's own charge when the app sets one, otherwise the shop
    default. Never both. ONE switch decides whether each line is charged its own
    delivery or the order is charged the highest one once. */
-const DELIVERY_PER_LINE = true;
+const DELIVERY_PER_LINE = false;
 const shopDelivery = () => Number(cfg.deliveryCharge) || 0;
 const itemDelivery = (id) => {
   const p = item(id);
@@ -2111,7 +2114,7 @@ function renderCart() {
       </div>
       <div class="right">
         <div class="line-price">${money(linePrice(l) * l.qty)}</div>
-        ${lineDelivery(l) > 0 ? `<div class="line-delivery">+ ${money(lineDelivery(l))} delivery</div>` : ''}
+        ${DELIVERY_PER_LINE && lineDelivery(l) > 0 ? `<div class="line-delivery">+ ${money(lineDelivery(l))} delivery</div>` : ''}
         <div class="mini-qty">
           <button type="button" data-dec="${k}" aria-label="Less">\u2212</button>
           <span>${l.qty}</span>
@@ -2126,7 +2129,9 @@ function renderCart() {
     ${lines}
     ${delivery > 0 ? `<div class="totals small"><span>Delivery</span><b>${money(delivery)}</b></div>` : ''}
     <div class="totals"><span>Total</span><span>${money(cartTotal())}</span></div>
-    ${delivery > 0 ? '<p class="lead" style="margin-top:2px">Delivery is included in the total. Nothing extra to pay at checkout.</p>' : ''}
+    ${delivery > 0 ? '<p class="lead" style="margin-top:2px">' + (DELIVERY_PER_LINE
+      ? 'Delivery is included in the total. Nothing extra to pay at checkout.'
+      : 'Delivery is charged once for this order, the highest of your items. Nothing extra to pay at checkout.') + '</p>' : ''}
     <p class="lead" style="margin-top:6px">${codAllowed() ? 'Cash on delivery available for these items.' : 'Pick up and pay at the shop.'}</p>
     <div class="row">
       <button class="btn-primary" id="toCheckout" type="button">Place order</button>
