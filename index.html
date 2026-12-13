@@ -1372,6 +1372,7 @@ async function sendLiveOrder(order, code) {
       total: order.total,
       payment: order.payment,
       customerUid: order.customerUid || '',
+      customerEmail: order.customerEmail || '',
       status: 'new',
       source: 'website',
       orderCode: code,
@@ -2339,21 +2340,8 @@ async function cashStillAllowed() {
 
 async function placeOrder() {
   if (SIGNIN_READY && !USER) {
-    WANT_CHECKOUT = true;
-    const sh = $('#checkoutSheet');
-    if (sh) {
-      sh.innerHTML =
-        '<div class="sheet-backdrop" data-close></div>' +
-        '<div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Sign in to order">' +
-        '<div class="grab"></div>' +
-        '<h3>Sign in to place your order</h3>' +
-        '<p class="lead">One tap with Google. Then your orders are always here, on this list, without any code to remember.</p>' +
-        '<div class="row"><button class="btn-primary" type="button" id="signInOrder" style="width:100%">Continue with Google</button></div>' +
-        '<div class="row"><button class="btn-ghost" type="button" data-close style="width:100%">Back to cart</button></div>' +
-        '</div>';
-      sh.hidden = false;
-      document.body.style.overflow = 'hidden';
-    }
+    PENDING_ACTION = { kind: 'checkout' };
+    openSignInSheet();
     return;
   }
   const name = (($('#cName') || {}).value || '').trim();
@@ -2400,6 +2388,7 @@ async function placeOrder() {
     note: note,
     payment: state.payment,
     customerUid: USER ? USER.uid : '',
+    customerEmail: USER ? (USER.email || '') : '',
     status: 'new',
     items: state.cart.map((l) => {
       const p = item(l.id);
@@ -2419,6 +2408,7 @@ async function placeOrder() {
     live = await sendLiveOrder(order, code);
   }
   const liveOk = !!(live && live.ok);
+  if (liveOk) { saveCustomerRecord(order).catch(() => {}); }
   if (liveOk) { try { localStorage.setItem('annoor.lastcode.v1.' + SLUG, code); } catch (e) {} }
   state.cart = [];
   saveCart();
@@ -2459,11 +2449,11 @@ async function placeOrder() {
    first time it is needed, so the shop page itself stays light. Nothing here
    reads another customer's data: every read and write is scoped to the signed-in
    uid by the database rules. */
-const SIGNIN_READY = false;   /* flipped on when the Firebase console allows this domain */
+const SIGNIN_READY = true;    /* Google sign-in is live: authorised domain and provider are on */
 let USER = null;              /* {uid, name, email} of the signed-in customer, or null */
 let ADDRESSES = [];           /* the signed-in customer's saved addresses */
 let fbPromise = null;
-let WANT_CHECKOUT = false;    /* the customer tapped Place order and needs to sign in first */
+let PENDING_ACTION = null;    /* what the customer pressed that needs a sign-in first */
 
 function loadFirebase() {
   if (fbPromise) return fbPromise;
@@ -2485,13 +2475,45 @@ function loadFirebase() {
           USER = u ? { uid: u.uid, name: u.displayName || '', email: u.email || '' } : null;
           renderAccount();
           if (USER) loadAddresses(); else ADDRESSES = [];
-          if (USER && WANT_CHECKOUT) { WANT_CHECKOUT = false; openCheckout(); }
+          if (USER && PENDING_ACTION) resumePendingAction();
         });
         resolve(firebase);
       })
       .catch(reject);
   });
   return fbPromise;
+}
+
+/* One sheet for both moments that need an account. The cart is never touched:
+   it stays exactly as it was until the customer comes back from Google. */
+function openSignInSheet() {
+  const sheet = $('#checkoutSheet');
+  if (!sheet) return;
+  sheet.innerHTML =
+    '<div class="sheet-backdrop" data-close></div>' +
+    '<div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Sign in">' +
+    '<div class="grab"></div>' +
+    '<h3>Sign in to order</h3>' +
+    '<p class="lead">Sign in to place this order.</p>' +
+    '<p class="code-hint">One tap with Google. Your cart stays as it is.</p>' +
+    '<div class="row"><button class="btn-primary" type="button" id="signInGo" style="width:100%">Continue with Google</button></div>' +
+    '<div class="row"><button class="btn-ghost" type="button" id="signInCancel" style="width:100%">Not now</button></div>' +
+    '</div>';
+  sheet.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+/* After a successful sign-in, do exactly what the customer pressed. */
+function resumePendingAction() {
+  const action = PENDING_ACTION;
+  PENDING_ACTION = null;
+  if (!action) return;
+  if (action.kind === 'add') {
+    addToCart(action.id, action.qty, action.opt, action.price);
+    closeSheets();
+    return;
+  }
+  if (action.kind === 'checkout') { openCheckout(); return; }
 }
 
 async function signInGoogle() {
@@ -2568,6 +2590,20 @@ async function loadAddresses() {
     ADDRESSES = (j.documents || []).map((d) => fsDoc(d));
     return ADDRESSES;
   } catch (e) { ADDRESSES = []; return []; }
+}
+
+/* One record per customer, keyed by their uid, so the shop has a stable id for
+   who owes what instead of a typed name. Created on the first order and kept up
+   to date after it. */
+async function saveCustomerRecord(order) {
+  if (!USER || !USER.uid) return false;
+  const stamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return patchFields('customers/' + encodeURIComponent(USER.uid), {
+    name: String(order.name || ''),
+    phone: String(order.phone || ''),
+    email: String(USER.email || ''),
+    updatedAt: { timestampValue: stamp }
+  }, ['name', 'phone', 'email', 'updatedAt']);
 }
 
 /* Every order this customer placed, newest first. The query is scoped to their
@@ -3509,7 +3545,14 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (t.closest('#signOutBtn')) { signOutUser(); const sh = $('#checkoutSheet'); if (sh) { sh.hidden = true; sh.innerHTML = ''; document.body.style.overflow = ''; } return; }
-  if (t.closest('#signInOrder')) { WANT_CHECKOUT = true; signInGoogle(); return; }
+  if (t.closest('#signInOrder') || t.closest('#signInGo')) { signInGoogle(); return; }
+  if (t.closest('#signInCancel')) {
+    PENDING_ACTION = null;
+    openSignInSheet();
+    const lead = document.querySelector('#checkoutSheet .lead');
+    if (lead) lead.textContent = 'Sign in to place this order.';
+    return;
+  }
   if (t.closest('#checkGo')) { checkOrder(); return; }
   if (t.closest('#orderEdit')) { openOrderEdit(); return; }
   if (t.closest('#orderSave')) { saveOrderDetails(); return; }
@@ -3556,7 +3599,16 @@ document.addEventListener('click', (e) => {
     sheetQty = Math.max(1, Math.min(sheetItem ? sheetItem.pieces : 1, sheetQty + Number(q.dataset.q)));
     refreshSheetPrice(); return;
   }
-  if (t.closest('#sheetAdd')) { addToCart(sheetItem.id, sheetQty, sheetOpt ? sheetOpt.label : '', sheetOpt ? sheetOpt.price : 0); closeSheets(); return; }
+  if (t.closest('#sheetAdd')) {
+    if (SIGNIN_READY && !USER) {
+      PENDING_ACTION = { kind: 'add', id: sheetItem.id, qty: sheetQty, opt: sheetOpt ? sheetOpt.label : '', price: sheetOpt ? sheetOpt.price : 0 };
+      openSignInSheet();
+      return;
+    }
+    addToCart(sheetItem.id, sheetQty, sheetOpt ? sheetOpt.label : '', sheetOpt ? sheetOpt.price : 0);
+    closeSheets();
+    return;
+  }
 
   const inc = t.closest('[data-inc]');
   if (inc) { const l = state.cart.find((x) => lineKey(x) === inc.dataset.inc); setQty(inc.dataset.inc, (l ? l.qty : 0) + 1); return; }
@@ -3623,4 +3675,4 @@ loadLiveCatalogue().then((status) => {
 
 </script>
 </body>
-</html>
+   </html>
