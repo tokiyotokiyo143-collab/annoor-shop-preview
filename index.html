@@ -22,11 +22,12 @@ window.__EARLY = (function () {
     /* the same shop the page will use: ?shop=<slug>, else this shop */
     var want = String(new URLSearchParams(location.search).get('shop') || '').trim();
     var slug = (/^[A-Za-z0-9][A-Za-z0-9._@-]{0,119}$/.test(want) && want.indexOf('..') < 0)
-      ? want : 'tokiyotokiyo143-at-gmail-com';
-    var base = 'https://firestore.googleapis.com/v1/projects/hale-thought-sk4jk/databases/'
-      + encodeURIComponent('ai-studio-annoormobileserv-79e2d0fb-f5a5-466e-ba26-e8e1b8bb698a')
+      ? want : 'annoor-mobile-service-point';
+    var dbId = '(default)';
+    var base = 'https://firestore.googleapis.com/v1/projects/annoor-mobile-service-point/databases/'
+      + (dbId === '(default)' ? '(default)' : encodeURIComponent(dbId))
       + '/documents/publicShops/' + encodeURIComponent(slug)
-      + '?key=' + encodeURIComponent('AIzaSyC7EqZZ9_Qi-eSOov24va3VNHEWYXtoagI');
+      + '?key=' + encodeURIComponent('AIzaSyBdIJgTxDSOC8sw6Nceq0TULKRWBsR8c7Y');
     var keep = ['shopName', 'address', 'bannerLine', 'bannerImage', 'deliveryCharge', 'upiId', 'topSelling', 'game', 'questions', 'updatedAt', 'items', 'categories'];
     var url = base + keep.map(function (f) { return '&mask.fieldPaths=' + f; }).join('');
     return { at: Date.now(), promise: fetch(url) };
@@ -639,6 +640,13 @@ h1,.sheet h3,.sheet-model{font-size:20px;line-height:28px;font-weight:800;letter
 .sheet-price,.totals{font-family:var(--num);font-variant-numeric:tabular-nums;font-size:30px;line-height:36px;font-weight:800;color:var(--text);letter-spacing:0}
 .totals.small{font-family:var(--num);font-size:12px;line-height:16px;font-weight:400;color:var(--muted)}
 
+/* the customer's account chip and the order cards on My orders */
+.acct-btn[hidden]{display:none}
+.acct-btn .btn-label{max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.order-card{padding:14px;border-radius:16px;background:var(--card);border:1px solid var(--line);margin-bottom:10px}
+.order-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.order-card-when{font-size:11.5px;color:var(--muted)}
+
 </style>
 </head>
 <body>
@@ -646,6 +654,10 @@ h1,.sheet h3,.sheet-model{font-size:20px;line-height:28px;font-weight:800;letter
 <header class="topbar">
   <div class="brand" id="brand"></div>
   <div class="topbar-actions">
+  <button class="cart-btn acct-btn" id="acctBtn" type="button" aria-label="Sign in with Google" title="Sign in with Google" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.6 20c0-3.5 3.3-5.5 7.4-5.5s7.4 2 7.4 5.5"/></svg>
+    <span class="btn-label" id="acctLabel">Sign in</span>
+  </button>
   <button class="cart-btn check-btn" id="checkOrderBtn" type="button" aria-label="My order" title="My order">
     <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14l-2.5-1.6L14 21l-2.5-1.6L9 21l-2.5-1.6L4 21V5a2 2 0 0 1 2-2z"/><path d="M8 8h6M8 12h6M8 16h4"/></svg>
     <span class="btn-label">My order</span>
@@ -712,7 +724,7 @@ h1,.sheet h3,.sheet-model{font-size:20px;line-height:28px;font-weight:800;letter
 /* One shop per link. ?shop=<slug> opens that shop; with no parameter the page
    opens this shop, so the link the shop already shared keeps working. The slug
    is checked before it is ever put in a URL path. */
-const DEFAULT_SHOP = 'tokiyotokiyo143-at-gmail-com';
+const DEFAULT_SHOP = 'annoor-mobile-service-point';
 const SLUG_OK = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,119}$/;
 function resolveSlug() {
   let raw = '';
@@ -764,17 +776,20 @@ const SAMPLE_ITEMS = [
    emails or any other collection: those are not in the public catalogue at all. */
 const LIVE = {
   enabled: true,
-  projectId: 'hale-thought-sk4jk',
-  databaseId: 'ai-studio-annoormobileserv-79e2d0fb-f5a5-466e-ba26-e8e1b8bb698a',
-  apiKey: 'AIzaSyC7EqZZ9_Qi-eSOov24va3VNHEWYXtoagI',
+  projectId: 'annoor-mobile-service-point',
+  databaseId: '(default)',
+  apiKey: 'AIzaSyBdIJgTxDSOC8sw6Nceq0TULKRWBsR8c7Y',
   shop: SLUG,
   shopPath: 'publicShops/',
+  authDomain: 'annoor-mobile-service-point.firebaseapp.com',
   itemsSuffix: '/items',
   ordersSuffix: '/orders'
 };
 const liveReady = () => !!(LIVE.enabled && LIVE.projectId && LIVE.apiKey && LIVE.shop);
+/* (default) is a literal in the Firestore path, not something to escape */
+const dbPath = () => (LIVE.databaseId === '(default)' ? '(default)' : encodeURIComponent(LIVE.databaseId));
 const fsUrl = (path, query) => 'https://firestore.googleapis.com/v1/projects/' + LIVE.projectId +
-  '/databases/' + encodeURIComponent(LIVE.databaseId) + '/documents/' + path +
+  '/databases/' + dbPath() + '/documents/' + path +
   '?key=' + encodeURIComponent(LIVE.apiKey) + (query ? '&' + query : '');
 
 /* ---------- the shop's website settings document ----------
@@ -1356,6 +1371,7 @@ async function sendLiveOrder(order, code) {
       items: order.items.map((l) => ({ id: l.id, model: l.model, qty: l.qty, price: l.price, option: l.option || '', delivery: Number(l.delivery) || 0 })),
       total: order.total,
       payment: order.payment,
+      customerUid: order.customerUid || '',
       status: 'new',
       source: 'website',
       orderCode: code,
@@ -2322,6 +2338,24 @@ async function cashStillAllowed() {
 }
 
 async function placeOrder() {
+  if (SIGNIN_READY && !USER) {
+    WANT_CHECKOUT = true;
+    const sh = $('#checkoutSheet');
+    if (sh) {
+      sh.innerHTML =
+        '<div class="sheet-backdrop" data-close></div>' +
+        '<div class="sheet-panel" role="dialog" aria-modal="true" aria-label="Sign in to order">' +
+        '<div class="grab"></div>' +
+        '<h3>Sign in to place your order</h3>' +
+        '<p class="lead">One tap with Google. Then your orders are always here, on this list, without any code to remember.</p>' +
+        '<div class="row"><button class="btn-primary" type="button" id="signInOrder" style="width:100%">Continue with Google</button></div>' +
+        '<div class="row"><button class="btn-ghost" type="button" data-close style="width:100%">Back to cart</button></div>' +
+        '</div>';
+      sh.hidden = false;
+      document.body.style.overflow = 'hidden';
+    }
+    return;
+  }
   const name = (($('#cName') || {}).value || '').trim();
   const phone = String(($('#cPhone') || {}).value || '').replace(/\D/g, '');
   const altPhone = String(($('#cPhone2') || {}).value || '').replace(/\D/g, '');
@@ -2365,6 +2399,7 @@ async function placeOrder() {
     address: address,
     note: note,
     payment: state.payment,
+    customerUid: USER ? USER.uid : '',
     status: 'new',
     items: state.cart.map((l) => {
       const p = item(l.id);
@@ -2418,6 +2453,197 @@ async function placeOrder() {
 }
 
 
+/* ---------- the customer's own account ----------
+   Browsing is free for everyone. Signing in with Google is only needed to place
+   an order and to see your own orders. The Google sign-in library is loaded the
+   first time it is needed, so the shop page itself stays light. Nothing here
+   reads another customer's data: every read and write is scoped to the signed-in
+   uid by the database rules. */
+const SIGNIN_READY = false;   /* flipped on when the Firebase console allows this domain */
+let USER = null;              /* {uid, name, email} of the signed-in customer, or null */
+let ADDRESSES = [];           /* the signed-in customer's saved addresses */
+let fbPromise = null;
+let WANT_CHECKOUT = false;    /* the customer tapped Place order and needs to sign in first */
+
+function loadFirebase() {
+  if (fbPromise) return fbPromise;
+  fbPromise = new Promise((resolve, reject) => {
+    const add = (src) => new Promise((ok, no) => {
+      const sc = document.createElement('script');
+      sc.src = src;
+      sc.onload = () => ok();
+      sc.onerror = () => no(new Error('sign-in library did not load'));
+      document.head.appendChild(sc);
+    });
+    add('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js')
+      .then(() => add('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js'))
+      .then(() => {
+        if (!firebase.apps.length) {
+          firebase.initializeApp({ apiKey: LIVE.apiKey, authDomain: LIVE.authDomain, projectId: LIVE.projectId });
+        }
+        firebase.auth().onAuthStateChanged((u) => {
+          USER = u ? { uid: u.uid, name: u.displayName || '', email: u.email || '' } : null;
+          renderAccount();
+          if (USER) loadAddresses(); else ADDRESSES = [];
+          if (USER && WANT_CHECKOUT) { WANT_CHECKOUT = false; openCheckout(); }
+        });
+        resolve(firebase);
+      })
+      .catch(reject);
+  });
+  return fbPromise;
+}
+
+async function signInGoogle() {
+  try {
+    const fb = await loadFirebase();
+    const provider = new fb.auth.GoogleAuthProvider();
+    await fb.auth().signInWithPopup(provider);
+    return true;
+  } catch (e) {
+    const code = (e && e.code) || '';
+    if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request' || code === 'auth/operation-not-supported-in-this-environment') {
+      try {
+        const fb = await loadFirebase();
+        await fb.auth().signInWithRedirect(new fb.auth.GoogleAuthProvider());
+      } catch (e2) { toast('Could not open Google sign-in. Try again.'); }
+      return false;
+    }
+    if (code === 'auth/unauthorized-domain' || code === 'auth/operation-not-allowed') {
+      toast('Sign-in is not switched on yet.');
+    } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      toast('Could not sign in. Try again.');
+    }
+    return false;
+  }
+}
+
+async function signOutUser() {
+  try {
+    const fb = await loadFirebase();
+    await fb.auth().signOut();
+  } catch (e) { /* nothing to sign out of */ }
+  USER = null;
+  ADDRESSES = [];
+  renderAccount();
+  toast('Signed out');
+}
+
+function renderAccount() {
+  const btn = $('#acctBtn');
+  const label = $('#acctLabel');
+  if (!btn || !label) return;
+  if (!SIGNIN_READY) { btn.hidden = true; return; }
+  btn.hidden = false;
+  label.textContent = USER ? (USER.name ? String(USER.name).split(' ')[0] : 'Account') : 'Sign in';
+  btn.setAttribute('aria-label', USER ? 'Your account' : 'Sign in with Google');
+  btn.title = USER ? (USER.email || 'Your account') : 'Sign in with Google';
+}
+
+/* The ID token of the signed-in customer, so the database knows who is asking. */
+async function idToken() {
+  try {
+    const fb = await loadFirebase();
+    const u = fb.auth().currentUser;
+    return u ? await u.getIdToken() : '';
+  } catch (e) { return ''; }
+}
+
+async function fsAuthFetch(url, opts) {
+  const token = await idToken();
+  const headers = Object.assign({}, (opts && opts.headers) || {});
+  if (token) headers.Authorization = 'Bearer ' + token;
+  return fetch(url, Object.assign({}, opts || {}, { headers: headers }));
+}
+
+/* The customer's saved addresses, read once after sign-in. Kept against their
+   account, not on the phone, so they follow them to another device. */
+async function loadAddresses() {
+  if (!USER) { ADDRESSES = []; return []; }
+  try {
+    const url = fsUrl('users/' + encodeURIComponent(USER.uid) + '/addresses');
+    const res = await fsAuthFetch(url);
+    if (!res.ok) { ADDRESSES = []; return []; }
+    const j = await res.json();
+    ADDRESSES = (j.documents || []).map((d) => fsDoc(d));
+    return ADDRESSES;
+  } catch (e) { ADDRESSES = []; return []; }
+}
+
+/* Every order this customer placed, newest first. The query is scoped to their
+   own uid, and the database rules refuse anything that is not theirs. */
+async function fetchMyOrders() {
+  if (!USER) return [];
+  const url = fsUrl(LIVE.shopPath + encodeURIComponent(LIVE.shop) + ':runQuery');
+  const body = {
+    structuredQuery: {
+      from: [{ collectionId: 'orders' }],
+      where: { fieldFilter: { field: { fieldPath: 'customerUid' }, op: 'EQUAL', value: { stringValue: USER.uid } } },
+      limit: 50
+    }
+  };
+  try {
+    const res = await fsAuthFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) return null;
+    const rows = await res.json();
+    const list = [];
+    (rows || []).forEach((row) => {
+      if (row && row.document) {
+        const d = fsDoc(row.document);
+        d.code = d.id;
+        list.push(d);
+      }
+    });
+    list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    return list;
+  } catch (e) { return null; }
+}
+
+function orderCardHtml(o) {
+  const status = ORDER_STATUS[String(o.status || '').toLowerCase()] || 'Pending';
+  const when = o.createdAt ? new Date(o.createdAt) : null;
+  const whenOk = when && !isNaN(when.getTime());
+  const lines = Array.isArray(o.lines) ? o.lines : [];
+  const addr = String(o.address || '').trim();
+  return '<div class="order-card">' +
+    '<div class="order-card-head"><span class="status-pill ' + status.toLowerCase() + '">' + status + '</span>' +
+    '<span class="order-card-when">' + (whenOk ? when.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '') + '</span></div>' +
+    (lines.length ? '<p class="order-items">' + esc(lines.join('\n')) + '</p>' : '') +
+    '<div class="order-line total"><span>Total</span><span>' + money(Number(o.total) || 0) + '</span></div>' +
+    (addr ? '<p class="order-addr">Deliver to: ' + esc(addr) + '</p>' : '') +
+    '<p class="code-hint">Order ' + esc(codeShown(String(o.code || ''))) + '</p>' +
+    '</div>';
+}
+
+async function openMyOrders() {
+  const sheet = $('#checkoutSheet');
+  if (!sheet) return;
+  sheet.innerHTML =
+    '<div class="sheet-backdrop" data-close></div>' +
+    '<div class="sheet-panel" role="dialog" aria-modal="true" aria-label="My orders">' +
+    '<div class="grab"></div>' +
+    '<h3>My orders</h3>' +
+    '<p class="lead">' + (USER && USER.email ? esc(USER.email) : '') + '</p>' +
+    '<div id="myOrders"><p class="muted">Loading your orders...</p></div>' +
+    '<div class="row"><button class="btn-ghost" type="button" id="signOutBtn" style="width:100%">Sign out</button></div>' +
+    '<div class="row"><button class="btn-primary" type="button" data-close style="width:100%">Done</button></div>' +
+    '</div>';
+  sheet.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const box = $('#myOrders');
+  const list = await fetchMyOrders();
+  if (!box) return;
+  if (list === null) {
+    box.innerHTML = '<p class="muted">Could not load your orders just now. Close this and try again in a moment.</p>';
+    return;
+  }
+  if (!list.length) {
+    box.innerHTML = '<p class="muted">No orders yet. Anything you order here will show up on this list.</p>';
+    return;
+  }
+  box.innerHTML = list.map(orderCardHtml).join('');
+}
+
 /* ---------- check an order by the code the customer kept ----------
    One document read by that code. The orders collection is never listed from
    the site, so nobody can page through other people's orders. */
@@ -2431,6 +2657,7 @@ let LAST_ORDER = null;
 const EDIT_READY = false;
 
 function openCheck() {
+  if (SIGNIN_READY && USER) { openMyOrders(); return; }
   let last = '';
   try { last = localStorage.getItem('annoor.lastcode.v1.' + SLUG) || ''; } catch (e) {}
   const sheet = $('#checkoutSheet');
@@ -3277,6 +3504,12 @@ document.addEventListener('click', (e) => {
   const zoomImg = t.closest('.game-img img');
   if (zoomImg) { openImageZoom(zoomImg.src); return; }
   if (t.closest('#checkOrderBtn')) { openCheck(); return; }
+  if (t.closest('#acctBtn')) {
+    if (USER) { openMyOrders(); } else { signInGoogle(); }
+    return;
+  }
+  if (t.closest('#signOutBtn')) { signOutUser(); const sh = $('#checkoutSheet'); if (sh) { sh.hidden = true; sh.innerHTML = ''; document.body.style.overflow = ''; } return; }
+  if (t.closest('#signInOrder')) { WANT_CHECKOUT = true; signInGoogle(); return; }
   if (t.closest('#checkGo')) { checkOrder(); return; }
   if (t.closest('#orderEdit')) { openOrderEdit(); return; }
   if (t.closest('#orderSave')) { saveOrderDetails(); return; }
@@ -3359,6 +3592,7 @@ if (cachedLogo) cfg.logo = cachedLogo;
 
 applyShop();
 render();
+renderAccount();
 initBubble();
 /* the settings document is read alongside the card; a slow or missing one
    never holds up the shop */
@@ -3389,4 +3623,4 @@ loadLiveCatalogue().then((status) => {
 
 </script>
 </body>
-   </html>
+</html>
