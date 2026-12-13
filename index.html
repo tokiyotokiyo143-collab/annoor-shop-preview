@@ -2425,6 +2425,10 @@ const ORDER_STATUS = { new: 'Pending', pending: 'Pending', confirmed: 'Confirmed
 /* the order the customer just found, kept only in memory so the edit screen can
    save the change without ever reading the private order document */
 let LAST_ORDER = null;
+/* The edit screen writes to the private order document, which the database does
+   not allow yet. It stays hidden until that rule is published and proven, so no
+   customer ever taps a button that can only fail. */
+const EDIT_READY = false;
 
 function openCheck() {
   let last = '';
@@ -2521,7 +2525,7 @@ function orderResultHtml(doc, code) {
     '<p class="delivery-note">' + when + '</p>' +
     (addr ? '<p class="order-addr">Deliver to: ' + esc(addr) + '</p>' : '<p class="order-addr">No delivery address yet. Use Edit details if you want it delivered.</p>') +
     (ends.length ? '<p class="code-hint">Phone ends ' + ends.map((x) => esc(x)).join(' and ') + '</p>' : '') +
-    (status === 'Pending' ? '<div class="row"><button class="btn-ghost" type="button" id="orderEdit" style="width:100%">Edit details</button></div>' : '');
+    (EDIT_READY && status === 'Pending' ? '<div class="row"><button class="btn-ghost" type="button" id="orderEdit" style="width:100%">Edit details</button></div>' : '');
 }
 
 /* Changing the phone or the address after the order was placed. The code plus a
