@@ -5341,7 +5341,8 @@ function bill(o,sheet,charge){
     customerId:'', customerName:o.name||'Website customer', customerPhone:o.phone||'',
     billType:'invoice', items:[], subtotal:0, discountType:'amount', discountValue:0, discountAmount:0,
     gstRatePercent:0, gstAmount:0, grandTotal:0, paymentMode:'Cash', amountPaid:0, balanceDue:0,
-    status:'active', source:'website', websiteOrderId:o.id||'', notes:'Website order '+(o.id||'')
+    status:'active', source:'website', websiteOrderId:o.id||'',
+    notes:'Website order '+(o.id||'')+' \xB7 Order date: '+(function(){try{return ht(new Date(Number(o.at)||Date.now()).toISOString().slice(0,10))}catch(e){return ''}})()+(o.deliveryDate?(' \xB7 Delivery date: '+(function(){try{return ht(o.deliveryDate)}catch(e){return o.deliveryDate}})()):'')
   };
   var sub=0;
   (o.lines||[]).forEach(function(l){
