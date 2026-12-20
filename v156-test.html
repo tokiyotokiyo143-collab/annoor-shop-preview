@@ -870,6 +870,7 @@ async function v4(t,e=!1){let __anMe=++__anPv;if(!e){await new Promise(__anR=>se
     var next=list();
     if(next.length>=5){ if(window.__noorToast)window.__noorToast("Five photos is the limit for one line."); return }
     next.push({photo:p.photo||p.src||"",photoThumb:p.photoThumb||p.thumb||""});
+    window.__anRowPhotoStore=window.__anRowPhotoStore||{};window.__anRowPhotoStore[String(row.id)]=next;
     setter(row.id,"photos",next);
     setter(row.id,"photo",next[0].photo);
     setter(row.id,"photoThumb",next[0].photoThumb||"");
@@ -879,7 +880,9 @@ window.__anMergePhotos=function(item,row){
   function norm(list){var out=[],seen={};(list||[]).forEach(function(p){if(!p)return;var u=(typeof p==='string')?p:(p.photo||p.src||'');if(!u)return;if(seen[u])return;seen[u]=1;var t=(typeof p==='string')?'':(p.photoThumb||p.thumb||'');out.push({photo:u,photoThumb:t})});return out}
   var base=[];
   try{ if(item){ base=norm((item.photos&&item.photos.length)?item.photos:(item.photo?[{photo:item.photo,photoThumb:item.photoThumb||''}]:[])) } }catch(e){ base=[] }
-  var add=norm((row&&row.photos&&row.photos.length)?row.photos:(row&&row.photo?[{photo:row.photo,photoThumb:row.photoThumb||''}]:[]));
+  var __stored=(window.__anRowPhotoStore&&row&&window.__anRowPhotoStore[String(row.id)])||[];
+  var __src=(row&&row.photos&&row.photos.length)?row.photos:(__stored.length?__stored:(row&&row.photo?[{photo:row.photo,photoThumb:row.photoThumb||''}]:[]));
+  var add=norm(__src);
   var out=base.slice();
   add.forEach(function(p){ if(out.length>=5)return; var dup=false; out.forEach(function(q){if(q.photo===p.photo)dup=true}); if(!dup)out.push(p) });
   out=out.slice(0,5);
