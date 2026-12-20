@@ -5269,7 +5269,7 @@ function openOrder(id){
       '</span>'+
       '<span style="font:700 12px/1 inherit;color:var(--text-primary,#fff)">'+inr(l.price*l.qty)+'</span></div>';
   }).join('');
-  host2.innerHTML='<div class="w-full max-w-[520px] max-h-[88vh] overflow-auto bg-[var(--bg-card-solid)] border border-[var(--border-subtle)] rounded-t-[20px] px-4 pt-4 pb-[calc(16px+env(safe-area-inset-bottom))]">'+
+  host2.innerHTML='<div class="w-full max-w-[520px] max-h-[78vh] overflow-auto bg-[var(--bg-card-solid)] border border-[var(--border-subtle)] rounded-t-[20px] px-4 pt-4 pb-[calc(84px+env(safe-area-inset-bottom))]">'+
     '<h2 class="text-xl font-extrabold text-[var(--text-primary)] tracking-tight truncate">'+esc(o.name||'Website order')+'</h2>'+
     '<p class="text-xs text-[var(--text-muted)] mt-0.5">'+esc(o.phone||'')+(o.altPhone?' / '+esc(o.altPhone):'')+(o.address?' \u00B7 '+esc(o.address):'')+'</p>'+
     '<div class="mt-2 rounded-xl border border-[var(--border-subtle)] px-3 py-2">'+
