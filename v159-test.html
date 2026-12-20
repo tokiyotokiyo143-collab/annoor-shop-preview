@@ -879,12 +879,16 @@ async function v4(t,e=!1){let __anMe=++__anPv;if(!e){await new Promise(__anR=>se
         }
       }
       if(!anchor)return null;
-      var node=anchor,best=null;
+      /* climb to the highest container that is still inside the page body, so the
+         line lands at the end of the Settings screen and never on <html>/<body> */
+      var node=anchor,host=null;
       for(var k=0;k<14&&node;k++){
-        if(node.scrollHeight&&node.clientHeight&&node.scrollHeight>node.clientHeight+40)best=node;
-        node=node.parentElement;
+        var p=node.parentElement;
+        if(!p)break;
+        if(p===document.body||p===document.documentElement)break;
+        host=p; node=p;
       }
-      return best||anchor.parentElement;
+      return host||anchor.parentElement;
     }catch(e){return null}
   }
   function place(){
