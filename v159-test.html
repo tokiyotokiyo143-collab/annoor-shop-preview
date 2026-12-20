@@ -4782,9 +4782,10 @@ window.__anPhotoMany=function(cb){
     inp.addEventListener('change',function(){
       var files=[].slice.call(inp.files||[]);try{inp.value=''}catch(e){}try{inp.remove()}catch(e){}
       if(!files.length){cb([]);return}
-      var out=[],left=files.length;
-      files.forEach(function(f){
-        compress(f,function(p){ left--; if(p)out.push(p); if(left===0)cb(out) });
+      /* keep the order he ticked them in, even though each photo finishes at its own speed */
+      var out=new Array(files.length),left=files.length;
+      files.forEach(function(f,ix){
+        compress(f,function(p){ left--; out[ix]=p||null; if(left===0)cb(out.filter(function(z){return !!z})) });
       });
     });
     inp.click();
