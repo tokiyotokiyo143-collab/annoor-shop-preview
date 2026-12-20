@@ -5140,6 +5140,7 @@ async function poll(){
       return {
         id:id,
         name:val(f.customerName), phone:val(f.customerPhone), address:val(f.address), note:val(f.note),
+        email:val(f.customerEmail)||val(f.email)||'',
         total:Number(val(f.total))||0, status:val(f.status)||'new',
         itemTotal:Number(val(f.itemTotal))||0, deliveryCharge:Number(val(f.deliveryCharge))||0,
         deliveryDate:val(f.deliveryDate)||'', siteCode:val(f.orderCode)||'',
@@ -5670,9 +5671,12 @@ function openList(){
   var host3=document.createElement('div'); host3.id='anOrdersList';
   host3.style.cssText='position:fixed;inset:0;z-index:2147483500;background:var(--bg-app,#08080b);overflow-y:auto;-webkit-overflow-scrolling:touch';
   function draw(){
+    window.__anOrdLastD='';
     var rows=orders.map(function(o){
       var n=(o.lines||[]).length;
-      return '<button type="button" data-loid="'+esc(o.id)+'" class="w-full min-h-[56px] px-4 py-3 rounded-[16px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-left flex items-center gap-3.5 transition-all tap-tile mt-2.5">'+
+      var __d=String(o.createdAt||'').slice(0,10);
+      if(__d!==window.__anOrdLastD){ window.__anOrdLastD=__d; var __h='<div style="margin-top:14px;font:800 11px/1.2 inherit;color:var(--text-muted);letter-spacing:.04em">'+esc(__d?(window.__dmy?window.__dmy(__d):__d):'No date')+'</div>'; } else { var __h='' }
+      return __h+'<button type="button" data-loid="'+esc(o.id)+'" class="w-full min-h-[56px] px-4 py-3 rounded-[16px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-left flex items-center gap-3.5 transition-all tap-tile mt-2.5">'+
         '<span class="flex-1 min-w-0"><span class="block text-sm font-bold text-[var(--text-primary)] truncate">'+esc(o.name||'Customer')+'</span>'+
         '<span class="block text-xs text-[var(--text-muted)] mt-0.5 truncate">'+esc(o.phone||'no phone')+' \u00B7 '+n+' item'+(n===1?'':'s')+' \u00B7 '+statusLabel(o)+'</span></span>'+
         '<span class="text-sm font-extrabold text-[var(--accent)] font-mono tabular-nums">'+inr(o.total)+'</span></button>';
@@ -6309,11 +6313,15 @@ async function ctx(){
 window.__anWHistory=function(){
   var list=[];
   try{ list=(window.__anOrders&&window.__anOrders.list)?window.__anOrders.list():[] }catch(e){}
+  var __lastD='';
   var rows=list.map(function(o){
     var st=String(o.status||'new');
+    var __d=String(o.createdAt||'').slice(0,10);
+    var __h='';
+    if(__d!==__lastD){ __lastD=__d; __h='<div style="margin-top:14px;font:800 11px/1.2 inherit;color:var(--text-muted,#8e929e);letter-spacing:.04em">'+esc(__d?(window.__dmy?window.__dmy(__d):__d):'No date')+'</div>' }
     var label=st==='confirmed'?'Confirmed, not dispatched yet':(st==='delivered'?'Delivered':(st==='cancelled'?'Cancelled':'New order - not confirmed'));
     var col=st==='confirmed'?'#F59E0B':(st==='delivered'?'#10B981':(st==='cancelled'?'#EF4444':'#FF1F8E'));
-    return '<button type="button" data-woid="'+esc(o.id)+'" data-ohay="'+esc((String(o.name||'')+' '+String(o.phone||'')).toLowerCase())+'" style="display:block;width:100%;text-align:left;margin-top:10px;padding:12px;border-radius:14px;border:1px solid var(--border-subtle,#333);background:var(--bg-input,#111);cursor:pointer">'+
+    return __h+'<button type="button" data-woid="'+esc(o.id)+'" data-ohay="'+esc((String(o.name||'')+' '+String(o.phone||'')).toLowerCase())+'" style="display:block;width:100%;text-align:left;margin-top:10px;padding:12px;border-radius:14px;border:1px solid var(--border-subtle,#333);background:var(--bg-input,#111);cursor:pointer">'+
       '<div style="display:flex;align-items:center;gap:10px">'+
         '<div style="flex:1;min-width:0">'+
           '<div style="font:800 14px/1.3 inherit;color:var(--text-primary,#fff)">'+esc(o.name||'Customer')+'</div>'+
