@@ -4123,8 +4123,10 @@ host.querySelectorAll('[data-wphadd]').forEach(function(el){
       if(cur.photos.length>=5){ if(window.__noorToast)window.__noorToast('Five photos is the limit for one item.'); return }
       if(typeof window.__anPhotoCompressed!=='function'){ if(window.__noorToast)window.__noorToast('The photo picker did not open. Open the item again and tap +.'); return }
       window.__anPhBusy[id]=1;
-      window.__anPhotoCompressed(function(p){
+      var __pick=(typeof window.__anPhotoMany==='function')?window.__anPhotoMany:window.__anPhotoCompressed;
+      __pick(function(p){
         try{delete window.__anPhBusy[id]}catch(e){}
+        if(Array.isArray(p)&&!p.length)return;
         if(!p){ if(window.__noorToast)window.__noorToast('No photo was picked.'); return }
         var __one=function(q){
           if(!q)return null;
@@ -4737,7 +4739,8 @@ function one(im,w,ht,mx,st,cap){
 }
 function compress(file,cb){
   function enc(im,w,ht){
-    var F=one(im,w,ht,900,.86,112500),T=one(im,w,ht,300,.8,40000);
+    /* v159: much sharper photos - 1600px long edge at quality 0.92 (was 900px at 0.86) */
+    var F=one(im,w,ht,1600,.92,260000),T=one(im,w,ht,320,.82,45000);
     if(!F||!T){cb(null);return}
     cb({photo:F,thumb:T});
   }
@@ -4748,6 +4751,44 @@ function compress(file,cb){
 window.__anPhotoSrc=function(cb){sheet(cb)};
 window.__anPhotoCompressed=function(cb){
   sheet(function(f){compress(f,function(p){if(!p){try{window.__noorToast&&window.__noorToast('Could not process that photo.')}catch(e){}return}cb(p)})});
+};
+/* v159: one tap, several photos. The gallery opens multi-select and every photo
+   comes back together, so four or five land on the item in one go. */
+window.__anPhotoMany=function(cb){
+  var old=document.getElementById('anps');if(old)old.remove();
+  var host=document.createElement('div');host.id='anps';
+  host.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.62);display:flex;align-items:flex-end;justify-content:center';
+  var B='width:100%;min-height:52px;border-radius:14px;border:1px solid var(--border-subtle,#333);background:var(--bg-input,#111);color:var(--text-primary,#fff);font:800 15px/1 inherit;margin-top:10px;cursor:pointer';
+  host.innerHTML='<div style="width:100%;max-width:520px;background:var(--bg-card-solid,#0E0E12);border:1px solid var(--border-subtle,#333);border-radius:20px 20px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))">'+
+    '<div style="font:900 16px/1.2 inherit;color:var(--text-primary,#fff)">Add photos</div>'+
+    '<div style="font:400 12px/1.4 inherit;color:var(--text-muted,#8e929e);margin-top:4px">Pick several at once, or take one with the camera.</div>'+
+    '<button type="button" data-p="gal" style="'+B+'">Gallery - pick several</button>'+
+    '<button type="button" data-p="cam" style="'+B+'">Camera</button>'+
+    '<button type="button" data-p="x" style="'+B+';background:transparent;color:var(--text-secondary,#aaa);border-color:transparent">Cancel</button>'+
+  '</div>';
+  document.body.appendChild(host);
+  function close(){try{host.remove()}catch(e){}}
+  host.addEventListener('click',function(e){if(e.target===host)close()});
+  host.querySelector('[data-p="x"]').onclick=close;
+  host.querySelector('[data-p="cam"]').onclick=function(){
+    close();
+    pick(true,function(f){compress(f,function(p){if(!p){try{window.__noorToast&&window.__noorToast('Could not process that photo.')}catch(e){}return}cb([p])})});
+  };
+  host.querySelector('[data-p="gal"]').onclick=function(){
+    close();
+    var inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.multiple=true;
+    inp.style.cssText='position:fixed;width:1px;height:1px;opacity:0';
+    document.body.appendChild(inp);
+    inp.addEventListener('change',function(){
+      var files=[].slice.call(inp.files||[]);try{inp.value=''}catch(e){}try{inp.remove()}catch(e){}
+      if(!files.length){cb([]);return}
+      var out=[],left=files.length;
+      files.forEach(function(f){
+        compress(f,function(p){ left--; if(p)out.push(p); if(left===0)cb(out) });
+      });
+    });
+    inp.click();
+  };
 };
 window.__anBulkPhotoMatch=function(rows,cb){
   rows=rows||[];
